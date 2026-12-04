@@ -1,0 +1,40 @@
+{
+  "expo": {
+    "name": "Seg Lite",
+    "slug": "seg-lite",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "android": {
+      "package": "com.example.seglite",
+      "permissions": [
+        "android.permission.CAMERA"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 26,
+            "buildArchs": [
+              "arm64-v8a"
+            ]
+          }
+        }
+      ]
+    ],
+    "ios": {
+      "bundleIdentifier": "com.example.seglite",
+      "deploymentTarget": "17.0",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Seg Lite memerlukan kamera untuk mendeteksi barang di meja kerja secara real-time."
+      }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "0a7466c9-ad25-4f27-b022-e32750908f79"
+      }
+    },
+    "owner": "zikran69"
+  }
+}

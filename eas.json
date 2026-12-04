@@ -1,0 +1,16 @@
+{
+  "cli": {
+    "appVersionSource": "local"
+  },
+  "build": {
+    "preview": {
+      "distribution": "internal",
+      "env": {
+        "RNET_TARGET": "android-arm64-v8a"
+      },
+      "android": {
+        "buildType": "apk"
+      }
+    }
+  }
+}
