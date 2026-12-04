@@ -13,3 +13,27 @@ function hslToRgb(h: number, s: number, l: number): [number, number, number] {
 export function classRgb(i: number): [number, number, number] {
   return hslToRgb((i * 137.5) % 360, 85, 55);
 }
+
+export type Rgba = [number, number, number, number];
+
+/**
+ * Peta warna untuk `segmentWorklet` (mode segmentasi): label pertama (latar) transparan,
+ * label ke-i berwarna `classRgb(i)` dengan `alpha` 0..255.
+ */
+export function makeColormap<L extends string>(labels: readonly L[], alpha: number): Record<L, Rgba> {
+  const out = {} as Record<L, Rgba>;
+  labels.forEach((l, i) => {
+    out[l] = i === 0 ? [0, 0, 0, 0] : [...classRgb(i), alpha];
+  });
+  return out;
+}
+
+/** Peta warna RGB (kunci 0xRRGGBB) → indeks kelas, untuk kelas 1..labelCount-1. */
+export function colorKeyToClass(labelCount: number): Map<number, number> {
+  const keyToClass = new Map<number, number>();
+  for (let i = 1; i < labelCount; i++) {
+    const [r, g, b] = classRgb(i);
+    keyToClass.set((r << 16) | (g << 8) | b, i);
+  }
+  return keyToClass;
+}

@@ -6,9 +6,11 @@ import { setTelemetryEnabled } from 'react-native-executorch';
 
 import { HomeScreen } from './src/HomeScreen';
 import { LiveScreen } from './src/LiveScreen';
+import { SegmentScreen } from './src/SegmentScreen';
 import { colors } from './src/theme';
 
-type Screen = 'home' | 'live';
+/** 'live' = mode deteksi (SSDLite), 'seg' = mode segmentasi (LR-ASPP). Hanya satu yang aktif. */
+type Screen = 'home' | 'live' | 'seg';
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>('home');
@@ -20,12 +22,10 @@ export default function App() {
     <SafeAreaProvider>
       <View style={styles.root}>
         <StatusBar style="light" />
-        {screen === 'home' ? (
-          <HomeScreen onStart={() => setScreen('live')} />
-        ) : (
-          // Kamera, izin, dan model baru dimulai saat layar deteksi dibuka; dilepas lagi saat kembali.
-          <LiveScreen onBack={() => setScreen('home')} />
-        )}
+        {/* Kamera, izin, dan model baru dimulai saat layar kamera dibuka; dilepas lagi saat kembali atau ganti mode. */}
+        {screen === 'home' && <HomeScreen onStart={() => setScreen('live')} />}
+        {screen === 'live' && <LiveScreen onBack={() => setScreen('home')} onSwitchMode={() => setScreen('seg')} />}
+        {screen === 'seg' && <SegmentScreen onBack={() => setScreen('home')} onSwitchMode={() => setScreen('live')} />}
       </View>
     </SafeAreaProvider>
   );

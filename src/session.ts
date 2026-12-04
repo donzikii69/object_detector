@@ -19,6 +19,8 @@ export interface SessionSummary {
   osVersion: string;
   buildType: 'release' | 'debug';
   note: string;
+  /** Jumlah thread inferensi. 'otomatis' = diatur ExecuTorch (library tidak menyediakan pengaturan dari JS). */
+  threads: string;
   frames: number;
   fpsMean: number;
   resizeMeanMs: number;
@@ -49,7 +51,7 @@ export class SessionRecorder {
     return (nowMs - this.startMs) / 1000 >= this.durationS;
   }
 
-  summarize(meta: Pick<SessionSummary, 'model' | 'inputSize' | 'device' | 'osVersion' | 'buildType' | 'note'>, startedAtIso: string): SessionSummary {
+  summarize(meta: Pick<SessionSummary, 'model' | 'inputSize' | 'device' | 'osVersion' | 'buildType' | 'note' | 'threads'>, startedAtIso: string): SessionSummary {
     const seg = this.samples.map((s) => s.segmentMs);
     const total = this.samples.map((s) => s.resizeMs + s.segmentMs + s.uiMs);
     const measuredS = Math.max(0.001, this.durationS - this.warmupS);

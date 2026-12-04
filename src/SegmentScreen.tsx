@@ -1,0 +1,425 @@
+/**
+ * Mode segmentasi semantik: LR-ASPP + MobileNetV3-Large (Howard dkk., 2019, §6.4).
+ *
+ * Layar terpisah dari mode deteksi (`LiveScreen`) agar perubahan di sini tidak memengaruhi mode deteksi.
+ * Hasil ditampilkan sebagai garis tepi (kontur) area tiap kelas + label nama di kiri atas tiap area.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, BackHandler, Platform, Pressable, Share, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import DeviceInfo from 'react-native-device-info';
+import { useKeepAwake } from 'expo-keep-awake';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AlphaType, Canvas, ColorType, Image as SkiaImage, Skia, type SkImage } from '@shopify/react-native-skia';
+import { Camera, useCameraDevice, useCameraPermission, useFrameOutput, type Frame } from 'react-native-vision-camera';
+import { useResizer, type GPUFrame } from 'react-native-vision-camera-resizer';
+import { scheduleOnRN } from 'react-native-worklets';
+import { models, useSemanticSegmenter } from 'react-native-executorch';
+import type { ImageBuffer } from 'react-native-executorch/cv';
+
+import { describeError, Diagnostics, type DiagKind, type LogLevel } from './diagnostics';
+import { modelSquareOnScreen, uprightSize } from './geometry';
+import { vocClassName } from './labels';
+import { classRgb, colorKeyToClass, makeColormap } from './palette';
+import { classMapFromRgba, classShares, componentsFromClassMap, contourRgba, type Component } from './segmentation';
+import { SessionRecorder, type SessionSummary } from './session';
+import { FpsCounter, RollingWindow } from './stats';
+import { colors } from './theme';
+
+const MODEL = models.semanticSegmentation.LRASPP_MOBILENET_V3_LARGE.XNNPACK_INT8;
+const MODEL_ID = 'lraspp-mobilenet-v3-large-xnnpack-int8';
+/** Ukuran masukan (persegi) yang dihasilkan resizer. */
+const INPUT_SIZE = 256;
+/** Alpha warna kelas dari model; hanya dipakai untuk membedakan piksel berkelas dari latar. */
+const MASK_ALPHA = 255;
+const SESSION_SECONDS = 60;
+const LABEL_H = 20;
+const BUILD_TYPE = __DEV__ ? 'debug' : 'release';
+
+function log(level: LogLevel, msg: string) {
+  console[level](`[SegLite] [seg] ${msg}`);
+}
+
+/** Hasil satu bingkai dari worklet ke thread JS. */
+interface Result {
+  data: Uint8Array;
+  frameW: number;
+  frameH: number;
+  resizeMs: number;
+  modelMs: number;
+  sentAtMs: number;
+}
+
+function Metric({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.metric}>
+      <Text style={styles.metricLabel}>{label}</Text>
+      <Text style={styles.metricValue}>{value}</Text>
+    </View>
+  );
+}
+
+function TopButton({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <Pressable style={styles.topBtn} onPress={onPress} hitSlop={8}>
+      <Text style={styles.chipText}>{label}</Text>
+    </Pressable>
+  );
+}
+
+/** Teks hitam di atas warna terang, putih di atas warna gelap. */
+function textOn([r, g, b]: [number, number, number]) {
+  return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? '#000' : '#fff';
+}
+
+/** Label nama kelas di kiri atas area (kotaknya sendiri tidak digambar; bentuk area ditunjukkan kontur). */
+function AreaLabel({ comp, area }: { comp: Component; area: { x: number; y: number; w: number; h: number } }) {
+  const rgb = classRgb(comp.cls);
+  const left = area.x + comp.x * area.w;
+  const top = area.y + comp.y * area.h;
+  return (
+    <View
+      pointerEvents="none"
+      style={[styles.label, { left, top: top >= LABEL_H ? top - LABEL_H : top, backgroundColor: `rgb(${rgb[0]},${rgb[1]},${rgb[2]})` }]}
+    >
+      <Text style={[styles.labelText, { color: textOn(rgb) }]} numberOfLines={1}>
+        {vocClassName(comp.cls)}
+      </Text>
+    </View>
+  );
+}
+
+export function SegmentScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwitchMode: () => void }) {
+  useKeepAwake();
+  const insets = useSafeAreaInsets();
+  const { hasPermission, requestPermission } = useCameraPermission();
+  const device = useCameraDevice('back');
+
+  const [view, setView] = useState({ width: 0, height: 0 });
+  const [active, setActive] = useState(true);
+  const [overlay, setOverlay] = useState<{ image: SkImage; comps: Component[]; frameW: number; frameH: number } | null>(null);
+  const [legend, setLegend] = useState<[number, number][]>([]);
+  const [hud, setHud] = useState({ fps: 0, modelMs: 0, modelP95: 0, totalMs: 0 });
+  const [summary, setSummary] = useState<SessionSummary | null>(null);
+  const [recording, setRecording] = useState(false);
+  const diag = useRef(new Diagnostics()).current;
+  const [diagView, setDiagView] = useState(() => diag.snapshot(0));
+
+  const { isReady, error, downloadProgress, segmentWorklet, labels } = useSemanticSegmenter(MODEL);
+  const { resizer } = useResizer({
+    width: INPUT_SIZE,
+    height: INPUT_SIZE,
+    channelOrder: 'rgb',
+    dataType: 'uint8',
+    scaleMode: 'cover',
+    pixelLayout: 'interleaved', // HWC, sesuai ImageBuffer
+  });
+
+  const modelPhase = error ? 'gagal' : isReady ? 'siap' : downloadProgress < 100 ? 'unduh' : 'memuat';
+  const modelLabel = modelPhase === 'unduh' ? `unduh ${Math.round(downloadProgress)}%` : modelPhase;
+
+  const colormap = useMemo(() => makeColormap(labels as readonly string[], MASK_ALPHA), [labels]);
+  const keyToClass = useMemo(() => colorKeyToClass(labels.length), [labels.length]);
+
+  const fps = useRef(new FpsCounter()).current;
+  const modelWin = useRef(new RollingWindow(60)).current;
+  const totalWin = useRef(new RollingWindow(60)).current;
+  const recorder = useRef<SessionRecorder | null>(null);
+  const startedIso = useRef('');
+
+  const track = useCallback(
+    (kind: DiagKind, msg?: string) => {
+      for (const [level, line] of diag.record(kind, performance.now(), msg)) log(level, line);
+    },
+    [diag],
+  );
+  const onStatus = useCallback((kind: 'skip' | 'error', msg: string) => track(kind, msg), [track]);
+
+  const onResult = useCallback(
+    (r: Result) => {
+      const t0 = performance.now();
+      // Peta kelas → garis tepi (gambar Skia) + area terhubung (posisi label) + porsi kelas (legenda).
+      const map = classMapFromRgba(r.data, INPUT_SIZE, 1, keyToClass);
+      const contour = contourRgba(map, classRgb);
+      const image = Skia.Image.MakeImage(
+        { width: map.w, height: map.h, colorType: ColorType.RGBA_8888, alphaType: AlphaType.Unpremul },
+        Skia.Data.fromBytes(contour),
+        map.w * 4,
+      );
+      if (!image) {
+        track('error', 'skia: MakeImage mengembalikan null');
+        return;
+      }
+      track('result');
+      setOverlay({ image, comps: componentsFromClassMap(map), frameW: r.frameW, frameH: r.frameH });
+      setLegend(classShares(map, 4));
+
+      const now = performance.now();
+      const uiMs = Math.max(0, Date.now() - r.sentAtMs) + (now - t0);
+      fps.tick(now);
+      modelWin.push(r.modelMs);
+      totalWin.push(r.resizeMs + r.modelMs + uiMs);
+      recorder.current?.add({ resizeMs: r.resizeMs, segmentMs: r.modelMs, uiMs }, now);
+    },
+    [fps, modelWin, totalWin, keyToClass, track],
+  );
+
+  const frameOutput = useFrameOutput({
+    pixelFormat: 'yuv',
+    dropFramesWhileBusy: true,
+    onFrame(frame: Frame) {
+      'worklet';
+      if (!resizer || !segmentWorklet) {
+        scheduleOnRN(onStatus, 'skip', `resizer=${resizer ? 'ada' : 'tidak'}, model=${segmentWorklet ? 'ada' : 'tidak'}`);
+        frame.dispose();
+        return;
+      }
+      let resized: GPUFrame | undefined;
+      let stage = 'resize';
+      try {
+        const t0 = performance.now();
+        // 1) GPU: putar ke tegak, potong persegi tengah, YUV → RGB uint8.
+        resized = resizer.resize(frame);
+        stage = 'buffer';
+        const input: ImageBuffer = {
+          data: new Uint8Array(resized.getPixelBuffer()),
+          width: INPUT_SIZE,
+          height: INPUT_SIZE,
+          format: 'rgb',
+          layout: 'hwc',
+        };
+        const t1 = performance.now();
+        // 2) Model: praproses + inferensi LR-ASPP + ArgMax + pewarnaan, sinkron di thread ini.
+        stage = 'segment';
+        const out = segmentWorklet(input, colormap);
+        const t2 = performance.now();
+        stage = 'kirim';
+        const up = uprightSize(frame.width, frame.height, frame.orientation);
+        scheduleOnRN(onResult, {
+          data: out.buffer.data,
+          frameW: up.w,
+          frameH: up.h,
+          resizeMs: t1 - t0,
+          modelMs: t2 - t1,
+          sentAtMs: Date.now(),
+        });
+      } catch (e) {
+        const m = (e as { message?: unknown } | null)?.message;
+        scheduleOnRN(onStatus, 'error', `${stage}: ${String(m ?? e)}`);
+      } finally {
+        resized?.dispose();
+        frame.dispose();
+      }
+    },
+  });
+
+  useEffect(() => {
+    if (!hasPermission) requestPermission();
+  }, [hasPermission, requestPermission]);
+
+  // --- log transisi penting (terbaca lewat `npm run log:android`) ---
+  useEffect(() => log('log', `izin kamera: ${hasPermission ? 'diberikan' : 'belum'}`), [hasPermission]);
+  const progressBucket = Math.floor(downloadProgress / 10) * 10;
+  useEffect(() => {
+    if (modelPhase === 'unduh') log('log', `mengunduh model ${progressBucket}%`);
+  }, [modelPhase, progressBucket]);
+  useEffect(() => {
+    if (modelPhase === 'gagal') log('error', `model gagal: ${describeError(error)}`);
+    else log('log', `model: ${modelPhase}`);
+  }, [modelPhase, error]);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      onBack();
+      return true;
+    });
+    return () => sub.remove();
+  }, [onBack]);
+
+  // HUD 4 Hz dan penutup sesi rekam.
+  useEffect(() => {
+    const id = setInterval(() => {
+      const now = performance.now();
+      setHud({ fps: fps.fps(now), modelMs: modelWin.mean(), modelP95: modelWin.p95(), totalMs: totalWin.mean() });
+      setDiagView(diag.snapshot(now));
+      const sum = diag.summary(now);
+      if (sum) log('log', sum);
+      const rec = recorder.current;
+      if (rec && rec.done(now)) {
+        recorder.current = null;
+        setRecording(false);
+        setSummary(
+          rec.summarize(
+            {
+              model: MODEL_ID,
+              inputSize: INPUT_SIZE,
+              device: DeviceInfo.getModel(),
+              osVersion: String(Platform.Version),
+              buildType: BUILD_TYPE,
+              note: '',
+              threads: 'otomatis',
+            },
+            startedIso.current,
+          ),
+        );
+      }
+    }, 250);
+    return () => clearInterval(id);
+  }, [fps, modelWin, totalWin, diag]);
+
+  const startSession = () => {
+    setSummary(null);
+    startedIso.current = new Date().toISOString();
+    recorder.current = new SessionRecorder(performance.now(), SESSION_SECONDS);
+    setRecording(true);
+  };
+
+  const rect = overlay ? modelSquareOnScreen(overlay.frameW, overlay.frameH, view.width, view.height) : null;
+  const onLayout = (e: LayoutChangeEvent) => setView({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height });
+
+  if (!hasPermission) {
+    return (
+      <View style={styles.center}>
+        <Text style={styles.msg}>Izin kamera diperlukan.</Text>
+        <Pressable style={styles.btn} onPress={() => requestPermission()}>
+          <Text style={styles.btnText}>Berikan izin kamera</Text>
+        </Pressable>
+        <TopButton label="← Beranda" onPress={onBack} />
+      </View>
+    );
+  }
+  if (!device) {
+    return (
+      <View style={styles.center}>
+        <Text style={styles.msg}>Kamera belakang tidak ditemukan.</Text>
+        <TopButton label="← Beranda" onPress={onBack} />
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.fill} onLayout={onLayout}>
+      <Camera
+        style={StyleSheet.absoluteFill}
+        device={device}
+        isActive={active}
+        outputs={[frameOutput]}
+        orientationSource="interface"
+        resizeMode="cover"
+      />
+
+      {overlay && rect && (
+        <>
+          <Canvas style={StyleSheet.absoluteFill} pointerEvents="none">
+            <SkiaImage image={overlay.image} x={rect.x} y={rect.y} width={rect.w} height={rect.h} fit="fill" />
+          </Canvas>
+          <View style={StyleSheet.absoluteFill} pointerEvents="none">
+            {overlay.comps.map((c, i) => (
+              <AreaLabel key={`${c.cls}-${i}`} comp={c} area={rect} />
+            ))}
+          </View>
+        </>
+      )}
+
+      <View style={[styles.top, { top: insets.top + 8 }]} pointerEvents="box-none">
+        <View style={styles.topBar} pointerEvents="box-none">
+          <TopButton label="← Beranda" onPress={onBack} />
+          <TopButton label="⇄ Deteksi" onPress={onSwitchMode} />
+        </View>
+        <View style={styles.panel} pointerEvents="none">
+          <Text style={styles.mode}>Mode segmentasi · LR-ASPP (VOC 21 kelas)</Text>
+          <View style={styles.row}>
+            <Metric label="FPS" value={String(hud.fps)} />
+            <Metric label="Model" value={`${hud.modelMs.toFixed(0)} ms`} />
+            <Metric label="Model P95" value={`${hud.modelP95.toFixed(0)} ms`} />
+            <Metric label="Total" value={`${hud.totalMs.toFixed(0)} ms`} />
+          </View>
+          {legend.length > 0 && (
+            <Text style={styles.legend} numberOfLines={1}>
+              {legend.map(([c, s]) => `${vocClassName(c)} ${Math.round(s * 100)}%`).join(' · ')}
+            </Text>
+          )}
+          <Text style={styles.diag} numberOfLines={1}>
+            Kamera {diagView.camFps}/dtk · Hasil {diagView.results} · Lewati {diagView.skips} · Galat {diagView.errors} · Model {modelLabel}
+          </Text>
+          {diagView.lastError !== '' && (
+            <Text style={styles.diagErr} numberOfLines={3}>
+              Galat: {diagView.lastError}
+            </Text>
+          )}
+          {diagView.lastError === '' && diagView.results === 0 && diagView.skips > 0 && (
+            <Text style={styles.diagWarn} numberOfLines={2}>
+              Dilewati: {diagView.lastSkip}
+            </Text>
+          )}
+        </View>
+      </View>
+
+      {!isReady && !error && (
+        <View style={styles.center} pointerEvents="none">
+          <ActivityIndicator color={colors.accent} />
+          <Text style={styles.msg}>
+            {downloadProgress < 100 ? `Mengunduh model segmentasi… ${Math.round(downloadProgress)}%` : 'Memuat model segmentasi…'}
+          </Text>
+        </View>
+      )}
+      {error && (
+        <View style={styles.center}>
+          <Text style={[styles.msg, { color: colors.bad }]}>Gagal memuat model: {describeError(error)}</Text>
+          <Text style={styles.sub}>Unduhan pertama butuh internet (±4 MB).</Text>
+          <TopButton label="← Beranda" onPress={onBack} />
+        </View>
+      )}
+
+      <View style={[styles.bottom, { paddingBottom: insets.bottom + 10 }]}>
+        {summary && (
+          <View style={styles.panel}>
+            <Text style={styles.sum}>
+              Sesi {summary.durationS} dtk · {summary.frames} bingkai · {summary.fpsMean.toFixed(1)} FPS{'\n'}
+              Model: {summary.segmentMeanMs.toFixed(0)} ms (P95 {summary.segmentP95Ms.toFixed(0)}) · Total: {summary.totalMeanMs.toFixed(0)} ms
+              {BUILD_TYPE === 'debug' ? '\nBuild DEBUG: angka tidak valid, ukur dengan build release.' : ''}
+            </Text>
+            <Pressable style={styles.btn} onPress={() => Share.share({ message: JSON.stringify(summary, null, 2) })}>
+              <Text style={styles.btnText}>Bagikan hasil (JSON)</Text>
+            </Pressable>
+          </View>
+        )}
+        <View style={styles.row}>
+          <Pressable style={[styles.btn, { flex: 1 }]} disabled={!isReady || recording} onPress={startSession}>
+            <Text style={styles.btnText}>{recording ? 'Merekam…' : `● Rekam ${SESSION_SECONDS} dtk`}</Text>
+          </Pressable>
+          <Pressable style={styles.chip} onPress={() => setActive((a) => !a)}>
+            <Text style={styles.chipText}>{active ? '⏸' : '▶'}</Text>
+          </Pressable>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  fill: { flex: 1, backgroundColor: '#000' },
+  center: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 },
+  msg: { color: colors.text, textAlign: 'center', fontSize: 14 },
+  sub: { color: colors.muted, textAlign: 'center', fontSize: 12 },
+  top: { position: 'absolute', left: 10, right: 10, gap: 8 },
+  topBar: { flexDirection: 'row', justifyContent: 'space-between' },
+  topBtn: { backgroundColor: colors.panel, borderRadius: 10, borderWidth: 1, borderColor: colors.border, paddingVertical: 8, paddingHorizontal: 12 },
+  bottom: { position: 'absolute', left: 10, right: 10, bottom: 0, gap: 8 },
+  panel: { backgroundColor: colors.panel, borderRadius: 12, padding: 10, borderWidth: 1, borderColor: colors.border, gap: 8 },
+  mode: { color: colors.accent, fontSize: 11, fontWeight: '700', textAlign: 'center' },
+  row: { flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'space-between' },
+  metric: { alignItems: 'center', flex: 1 },
+  metricLabel: { color: colors.muted, fontSize: 10 },
+  metricValue: { color: colors.text, fontSize: 15, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  legend: { color: colors.text, fontSize: 11, textAlign: 'center' },
+  label: { position: 'absolute', height: LABEL_H, paddingHorizontal: 6, justifyContent: 'center', borderRadius: 4, maxWidth: 200 },
+  labelText: { fontSize: 12, fontWeight: '700' },
+  diag: { color: colors.muted, fontSize: 10, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  diagErr: { color: colors.bad, fontSize: 11 },
+  diagWarn: { color: colors.warn, fontSize: 11 },
+  sum: { color: colors.text, fontSize: 12, lineHeight: 18 },
+  btn: { backgroundColor: colors.accent, borderRadius: 10, paddingVertical: 12, paddingHorizontal: 14, alignItems: 'center' },
+  btnText: { color: '#04140D', fontWeight: '700' },
+  chip: { backgroundColor: colors.panel, borderRadius: 10, borderWidth: 1, borderColor: colors.border, paddingVertical: 12, paddingHorizontal: 12 },
+  chipText: { color: colors.text, fontWeight: '600' },
+});

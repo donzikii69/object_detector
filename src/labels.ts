@@ -30,3 +30,14 @@ export function deskClassIndex(cocoLabel: string): number | undefined {
 export function deskClassName(i: number): string {
   return DESK_CLASSES[i - 1]?.name ?? `Kelas ${i}`;
 }
+
+/** Mode segmentasi (LR-ASPP): nama Indonesia 21 kelas PASCAL VOC, urutan sama dengan label model (0 = latar). */
+export const VOC_NAMES_ID = [
+  'Latar',
+  'Pesawat', 'Sepeda', 'Burung', 'Perahu', 'Botol', 'Bus', 'Mobil', 'Kucing', 'Kursi', 'Sapi',
+  'Meja makan', 'Anjing', 'Kuda', 'Motor', 'Orang', 'Tanaman pot', 'Domba', 'Sofa', 'Kereta', 'TV/monitor',
+] as const;
+
+export function vocClassName(i: number): string {
+  return VOC_NAMES_ID[i] ?? `Kelas ${i}`;
+}

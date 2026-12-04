@@ -109,7 +109,7 @@ function BackButton({ onPress }: { onPress: () => void }) {
   );
 }
 
-export function LiveScreen({ onBack }: { onBack: () => void }) {
+export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwitchMode?: () => void }) {
   useKeepAwake();
   const insets = useSafeAreaInsets();
   const { hasPermission, requestPermission } = useCameraPermission();
@@ -292,6 +292,7 @@ export function LiveScreen({ onBack }: { onBack: () => void }) {
               osVersion: String(Platform.Version),
               buildType: BUILD_TYPE,
               note: '',
+              threads: 'otomatis',
             },
             startedIso.current,
           ),
@@ -355,6 +356,11 @@ export function LiveScreen({ onBack }: { onBack: () => void }) {
       <View style={[styles.top, { top: insets.top + 8 }]} pointerEvents="box-none">
         <View style={styles.topBar} pointerEvents="box-none">
           <BackButton onPress={onBack} />
+          {onSwitchMode && (
+            <Pressable style={styles.back} onPress={onSwitchMode} hitSlop={8}>
+              <Text style={styles.chipText}>⇄ Segmentasi</Text>
+            </Pressable>
+          )}
         </View>
         <View style={styles.panel} pointerEvents="none">
           <View style={styles.row}>
@@ -432,7 +438,7 @@ const styles = StyleSheet.create({
   msg: { color: colors.text, textAlign: 'center', fontSize: 14 },
   sub: { color: colors.muted, textAlign: 'center', fontSize: 12 },
   top: { position: 'absolute', left: 10, right: 10, gap: 8 },
-  topBar: { flexDirection: 'row' },
+  topBar: { flexDirection: 'row', justifyContent: 'space-between' },
   back: { backgroundColor: colors.panel, borderRadius: 10, borderWidth: 1, borderColor: colors.border, paddingVertical: 8, paddingHorizontal: 12 },
   bottom: { position: 'absolute', left: 10, right: 10, bottom: 0, gap: 8 },
   panel: { backgroundColor: colors.panel, borderRadius: 12, padding: 10, borderWidth: 1, borderColor: colors.border, gap: 8 },
