@@ -42,8 +42,8 @@ export function HomeScreen({ onStart }: { onStart: () => void }) {
             Modelnya SSDLite dengan backbone MobileNetV3-Large (Howard dkk., 2019,{' '}
             <Text style={styles.italic}>Searching for MobileNetV3</Text>), dilatih pada dataset COCO dan dijalankan
             sepenuhnya di HP dengan ExecuTorch (XNNPACK, CPU). Tidak ada gambar yang dikirim ke server. Di layar kamera, tombol
-            "⇄ Segmentasi" membuka mode kedua: segmentasi semantik LR-ASPP (§6.4 jurnal) yang menandai garis tepi area
-            tiap kelas.
+            "⇄ Segmentasi" membuka mode kedua: segmentasi semantik LR-ASPP (§6.4 jurnal) yang menandai area tiap kelas
+            dengan kotak berlabel.
           </Text>
         </Card>
 

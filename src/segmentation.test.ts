@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { classMapFromRgba, classShares, componentsFromClassMap, contourRgba, type ClassMap } from './segmentation';
+import { classMapFromRgba, classShares, componentsFromClassMap, type ClassMap } from './segmentation';
 import { classRgb, colorKeyToClass } from './palette';
 
 /** Peta kelas w×h dari daftar persegi [cls, x0, y0, x1, y1] (inklusif). */
@@ -21,17 +21,6 @@ test('dua area sekelas yang terpisah → dua komponen, terurut menurut luas', ()
 test('area lebih kecil dari minAreaFrac dibuang', () => {
   const comps = componentsFromClassMap(grid(10, 10, [[15, 0, 0, 0, 0], [9, 3, 3, 6, 6]]), { minAreaFrac: 0.02 });
   assert.deepEqual(comps.map((c) => c.cls), [9]);
-});
-
-test('kontur hanya di tepi area, bagian dalam transparan', () => {
-  const m = grid(5, 5, [[9, 1, 1, 3, 3]]);
-  const out = contourRgba(m, classRgb);
-  const alpha = (x: number, y: number) => out[(y * 5 + x) * 4 + 3];
-  assert.equal(alpha(1, 1), 255); // sudut area
-  assert.equal(alpha(2, 1), 255); // tepi atas
-  assert.equal(alpha(2, 2), 0); // bagian dalam
-  assert.equal(alpha(0, 0), 0); // latar
-  assert.deepEqual([...out.slice((1 * 5 + 1) * 4, (1 * 5 + 1) * 4 + 3)], classRgb(9));
 });
 
 test('classMapFromRgba: hanya warna yang cocok persis, classShares menghitung porsi', () => {

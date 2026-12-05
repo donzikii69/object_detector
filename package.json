@@ -8,8 +8,9 @@
     "prebuild": "expo prebuild",
     "android": "expo run:android",
     "log:android": "node scripts/logcat.mjs",
+    "profile:android": "node scripts/profile_android.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/**/*.test.ts"
+    "test": "tsx --test src/**/*.test.ts scripts/*.test.mjs"
   },
   "dependencies": {
     "@shopify/react-native-skia": "2.6.2",

@@ -2,14 +2,13 @@
  * Mode segmentasi semantik: LR-ASPP + MobileNetV3-Large (Howard dkk., 2019, §6.4).
  *
  * Layar terpisah dari mode deteksi (`LiveScreen`) agar perubahan di sini tidak memengaruhi mode deteksi.
- * Hasil ditampilkan sebagai garis tepi (kontur) area tiap kelas + label nama di kiri atas tiap area.
+ * Hasil ditampilkan sebagai kotak (frame) pembatas tiap area terhubung per kelas + label nama di kiri atas kotak.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Platform, Pressable, Share, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import DeviceInfo from 'react-native-device-info';
 import { useKeepAwake } from 'expo-keep-awake';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AlphaType, Canvas, ColorType, Image as SkiaImage, Skia, type SkImage } from '@shopify/react-native-skia';
 import { Camera, useCameraDevice, useCameraPermission, useFrameOutput, type Frame } from 'react-native-vision-camera';
 import { useResizer, type GPUFrame } from 'react-native-vision-camera-resizer';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -20,7 +19,7 @@ import { describeError, Diagnostics, type DiagKind, type LogLevel } from './diag
 import { modelSquareOnScreen, uprightSize } from './geometry';
 import { vocClassName } from './labels';
 import { classRgb, colorKeyToClass, makeColormap } from './palette';
-import { classMapFromRgba, classShares, componentsFromClassMap, contourRgba, type Component } from './segmentation';
+import { classMapFromRgba, classShares, componentsFromClassMap, type Component } from './segmentation';
 import { SessionRecorder, type SessionSummary } from './session';
 import { FpsCounter, RollingWindow } from './stats';
 import { colors } from './theme';
@@ -71,19 +70,24 @@ function textOn([r, g, b]: [number, number, number]) {
   return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? '#000' : '#fff';
 }
 
-/** Label nama kelas di kiri atas area (kotaknya sendiri tidak digambar; bentuk area ditunjukkan kontur). */
-function AreaLabel({ comp, area }: { comp: Component; area: { x: number; y: number; w: number; h: number } }) {
+/** Kotak pembatas satu area segmentasi + nama kelas di kiri atas (gaya sama dengan mode deteksi). */
+function AreaBox({ comp, area }: { comp: Component; area: { x: number; y: number; w: number; h: number } }) {
   const rgb = classRgb(comp.cls);
+  const color = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
   const left = area.x + comp.x * area.w;
   const top = area.y + comp.y * area.h;
+  // Label di atas sisi kiri atas kotak; bila tidak muat di atas layar, taruh di dalam kotak.
+  const labelOutside = top >= LABEL_H;
   return (
     <View
       pointerEvents="none"
-      style={[styles.label, { left, top: top >= LABEL_H ? top - LABEL_H : top, backgroundColor: `rgb(${rgb[0]},${rgb[1]},${rgb[2]})` }]}
+      style={[styles.box, { left, top, width: comp.w * area.w, height: comp.h * area.h, borderColor: color }]}
     >
-      <Text style={[styles.labelText, { color: textOn(rgb) }]} numberOfLines={1}>
-        {vocClassName(comp.cls)}
-      </Text>
+      <View style={[styles.label, { backgroundColor: color, top: labelOutside ? -LABEL_H : 0 }]}>
+        <Text style={[styles.labelText, { color: textOn(rgb) }]} numberOfLines={1}>
+          {vocClassName(comp.cls)}
+        </Text>
+      </View>
     </View>
   );
 }
@@ -96,7 +100,7 @@ export function SegmentScreen({ onBack, onSwitchMode }: { onBack: () => void; on
 
   const [view, setView] = useState({ width: 0, height: 0 });
   const [active, setActive] = useState(true);
-  const [overlay, setOverlay] = useState<{ image: SkImage; comps: Component[]; frameW: number; frameH: number } | null>(null);
+  const [overlay, setOverlay] = useState<{ comps: Component[]; frameW: number; frameH: number } | null>(null);
   const [legend, setLegend] = useState<[number, number][]>([]);
   const [hud, setHud] = useState({ fps: 0, modelMs: 0, modelP95: 0, totalMs: 0 });
   const [summary, setSummary] = useState<SessionSummary | null>(null);
@@ -125,6 +129,7 @@ export function SegmentScreen({ onBack, onSwitchMode }: { onBack: () => void; on
   const totalWin = useRef(new RollingWindow(60)).current;
   const recorder = useRef<SessionRecorder | null>(null);
   const startedIso = useRef('');
+  const lastPerfLog = useRef(0);
 
   const track = useCallback(
     (kind: DiagKind, msg?: string) => {
@@ -137,20 +142,10 @@ export function SegmentScreen({ onBack, onSwitchMode }: { onBack: () => void; on
   const onResult = useCallback(
     (r: Result) => {
       const t0 = performance.now();
-      // Peta kelas → garis tepi (gambar Skia) + area terhubung (posisi label) + porsi kelas (legenda).
-      const map = classMapFromRgba(r.data, INPUT_SIZE, 1, keyToClass);
-      const contour = contourRgba(map, classRgb);
-      const image = Skia.Image.MakeImage(
-        { width: map.w, height: map.h, colorType: ColorType.RGBA_8888, alphaType: AlphaType.Unpremul },
-        Skia.Data.fromBytes(contour),
-        map.w * 4,
-      );
-      if (!image) {
-        track('error', 'skia: MakeImage mengembalikan null');
-        return;
-      }
+      // Peta kelas (tiap 2 piksel) → area terhubung per kelas → kotak + label; porsi kelas untuk legenda.
+      const map = classMapFromRgba(r.data, INPUT_SIZE, 2, keyToClass);
       track('result');
-      setOverlay({ image, comps: componentsFromClassMap(map), frameW: r.frameW, frameH: r.frameH });
+      setOverlay({ comps: componentsFromClassMap(map), frameW: r.frameW, frameH: r.frameH });
       setLegend(classShares(map, 4));
 
       const now = performance.now();
@@ -243,12 +238,19 @@ export function SegmentScreen({ onBack, onSwitchMode }: { onBack: () => void; on
       setDiagView(diag.snapshot(now));
       const sum = diag.summary(now);
       if (sum) log('log', sum);
+      // Baris kinerja tiap 5 dtk untuk `npm run profile:android` (FPS & latensi selama uji panjang).
+      if (now - lastPerfLog.current >= 5000 && modelWin.mean() > 0) {
+        lastPerfLog.current = now;
+        log(
+          'log',
+          `perf mode=segmentasi fps=${fps.fps(now)} model=${modelWin.mean().toFixed(1)} p95=${modelWin.p95().toFixed(1)} total=${totalWin.mean().toFixed(1)}`,
+        );
+      }
       const rec = recorder.current;
       if (rec && rec.done(now)) {
         recorder.current = null;
         setRecording(false);
-        setSummary(
-          rec.summarize(
+        const done = rec.summarize(
             {
               model: MODEL_ID,
               inputSize: INPUT_SIZE,
@@ -259,8 +261,10 @@ export function SegmentScreen({ onBack, onSwitchMode }: { onBack: () => void; on
               threads: 'otomatis',
             },
             startedIso.current,
-          ),
-        );
+          );
+        setSummary(done);
+        // Satu baris JSON di logcat agar `npm run profile:android` menangkap hasil sesi tanpa tombol Bagikan.
+        log('log', `session ${JSON.stringify(done)}`);
       }
     }, 250);
     return () => clearInterval(id);
@@ -308,16 +312,11 @@ export function SegmentScreen({ onBack, onSwitchMode }: { onBack: () => void; on
       />
 
       {overlay && rect && (
-        <>
-          <Canvas style={StyleSheet.absoluteFill} pointerEvents="none">
-            <SkiaImage image={overlay.image} x={rect.x} y={rect.y} width={rect.w} height={rect.h} fit="fill" />
-          </Canvas>
-          <View style={StyleSheet.absoluteFill} pointerEvents="none">
-            {overlay.comps.map((c, i) => (
-              <AreaLabel key={`${c.cls}-${i}`} comp={c} area={rect} />
-            ))}
-          </View>
-        </>
+        <View style={StyleSheet.absoluteFill} pointerEvents="none">
+          {overlay.comps.map((c, i) => (
+            <AreaBox key={`${c.cls}-${i}`} comp={c} area={rect} />
+          ))}
+        </View>
       )}
 
       <View style={[styles.top, { top: insets.top + 8 }]} pointerEvents="box-none">
@@ -412,7 +411,8 @@ const styles = StyleSheet.create({
   metricLabel: { color: colors.muted, fontSize: 10 },
   metricValue: { color: colors.text, fontSize: 15, fontWeight: '700', fontVariant: ['tabular-nums'] },
   legend: { color: colors.text, fontSize: 11, textAlign: 'center' },
-  label: { position: 'absolute', height: LABEL_H, paddingHorizontal: 6, justifyContent: 'center', borderRadius: 4, maxWidth: 200 },
+  box: { position: 'absolute', borderWidth: 2, borderRadius: 4 },
+  label: { position: 'absolute', left: -2, height: LABEL_H, paddingHorizontal: 6, justifyContent: 'center', borderRadius: 4, maxWidth: 200 },
   labelText: { fontSize: 12, fontWeight: '700' },
   diag: { color: colors.muted, fontSize: 10, textAlign: 'center', fontVariant: ['tabular-nums'] },
   diagErr: { color: colors.bad, fontSize: 11 },

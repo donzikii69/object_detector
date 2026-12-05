@@ -2,7 +2,7 @@
  * Pascaproses mode segmentasi (LR-ASPP), di thread JS. Fungsi murni, bisa diuji di Node.
  *
  * Masukan: buffer RGBA `size`×`size` dari `segmentWorklet` yang diwarnai dengan `makeColormap`.
- * Keluaran: peta kelas, garis tepi (kontur) per kelas, area terhubung (untuk posisi label), dan porsi kelas.
+ * Keluaran: peta kelas, area terhubung per kelas (kotak + label), dan porsi kelas (legenda).
  */
 
 export interface ClassMap {
@@ -40,38 +40,6 @@ export function classMapFromRgba(data: Uint8Array, size: number, step: number, k
     }
   }
   return { data: out, w, h };
-}
-
-/**
- * Garis tepi: piksel berkelas (≠ 0) yang salah satu tetangga-4-nya berbeda kelas (atau berada di tepi gambar)
- * diberi warna kelasnya dengan alpha 255; piksel lain transparan. Hasil RGBA `w`×`h`.
- */
-export function contourRgba(map: ClassMap, colorOf: (cls: number) => [number, number, number]): Uint8Array {
-  const { data, w, h } = map;
-  const out = new Uint8Array(w * h * 4);
-  const cache = new Map<number, [number, number, number]>();
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const p = y * w + x;
-      const c = data[p]!;
-      if (c === 0) continue;
-      const edge =
-        x === 0 || y === 0 || x === w - 1 || y === h - 1 ||
-        data[p - 1] !== c || data[p + 1] !== c || data[p - w] !== c || data[p + w] !== c;
-      if (!edge) continue;
-      let rgb = cache.get(c);
-      if (!rgb) {
-        rgb = colorOf(c);
-        cache.set(c, rgb);
-      }
-      const o = p << 2;
-      out[o] = rgb[0];
-      out[o + 1] = rgb[1];
-      out[o + 2] = rgb[2];
-      out[o + 3] = 255;
-    }
-  }
-  return out;
 }
 
 export interface ComponentOptions {

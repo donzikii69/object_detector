@@ -144,6 +144,7 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
   const totalWin = useRef(new RollingWindow(60)).current;
   const recorder = useRef<SessionRecorder | null>(null);
   const startedIso = useRef('');
+  const lastPerfLog = useRef(0);
 
   const track = useCallback(
     (kind: DiagKind, msg?: string) => {
@@ -279,12 +280,19 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
       setDiagView(diag.snapshot(now));
       const sum = diag.summary(now);
       if (sum) log('log', sum);
+      // Baris kinerja tiap 5 dtk untuk `npm run profile:android` (FPS & latensi selama uji panjang).
+      if (now - lastPerfLog.current >= 5000 && modelWin.mean() > 0) {
+        lastPerfLog.current = now;
+        log(
+          'log',
+          `perf mode=deteksi fps=${fps.fps(now)} model=${modelWin.mean().toFixed(1)} p95=${modelWin.p95().toFixed(1)} total=${totalWin.mean().toFixed(1)}`,
+        );
+      }
       const rec = recorder.current;
       if (rec && rec.done(now)) {
         recorder.current = null;
         setRecording(false);
-        setSummary(
-          rec.summarize(
+        const done = rec.summarize(
             {
               model: MODEL_ID,
               inputSize: INPUT_SIZE,
@@ -295,8 +303,10 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
               threads: 'otomatis',
             },
             startedIso.current,
-          ),
-        );
+          );
+        setSummary(done);
+        // Satu baris JSON di logcat agar `npm run profile:android` menangkap hasil sesi tanpa tombol Bagikan.
+        log('log', `session ${JSON.stringify(done)}`);
       }
     }, 250);
     return () => clearInterval(id);

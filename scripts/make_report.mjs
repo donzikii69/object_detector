@@ -4,6 +4,8 @@
 // Sesi mode deteksi (SSDLite) dan mode segmentasi (LR-ASPP) boleh dicampur; laporan memisahkannya.
 import { readFileSync, writeFileSync } from 'node:fs';
 
+import { mean, overlapMs, stdev, summarizeSamples, within } from './profile_lib.mjs';
+
 const f0 = (n) => (Number.isFinite(n) ? n.toFixed(0) : '–');
 const f1 = (n) => (Number.isFinite(n) ? n.toFixed(1) : '–');
 
@@ -37,14 +39,177 @@ function sessionTable(L, list) {
   }
 }
 
-export function buildReport(sessions) {
+const fpm = (xs, d = 1) => {
+  const m = mean(xs);
+  if (m === null) return '–';
+  const sd = stdev(xs);
+  return sd === null ? m.toFixed(d) : `${m.toFixed(d)} ± ${sd.toFixed(d)}`;
+};
+const fx = (v, d = 1) => (v === null || v === undefined || !Number.isFinite(v) ? '–' : v.toFixed(d));
+
+/** MAdds jurnal (Tabel 6, SSDLite V3†, masukan 320). Segmentasi tidak dihitung: resolusi internal model tidak diketahui. */
+const DET_MADDS = 0.51e9;
+const DET_PARAMS_M = 3.22;
+
+/** Pasangkan tiap sesi aplikasi dengan profil adb yang rentang waktunya paling tumpang-tindih (≥ 50% sesi). */
+export function pairSessions(sessions, profiles) {
+  return sessions.map((s) => {
+    const start = Date.parse(s.startedAt);
+    const end = start + s.durationS * 1000;
+    let best = null;
+    let bestOv = 0;
+    for (const p of profiles) {
+      const ov = overlapMs(start, end, p.startMs, p.endMs);
+      if (ov > bestOv) {
+        best = p;
+        bestOv = ov;
+      }
+    }
+    const ok = best && Number.isFinite(start) && bestOv >= 0.5 * (end - start);
+    // 2 detik pertama sesi adalah warm-up di aplikasi; buang juga dari data profil.
+    const sum = ok ? summarizeSamples(within(best.samples, start + 2000, end)) : null;
+    return { session: s, profile: ok ? best : null, sum };
+  });
+}
+
+function efficiencySection(L, sessions, profiles, batteryTests = []) {
+  L.push('## 4. Efisiensi di perangkat');
+  L.push('');
+  if (profiles.length === 0) {
+    L.push('_Belum ada data profil. Jalankan `npm run profile:android` selama sesi (lihat PANDUAN.md, "Mengukur efisiensi untuk laporan")._');
+    L.push('');
+    batterySection(L, batteryTests);
+    return;
+  }
+  const idle = profiles.filter((p) => /idle/i.test(p.label));
+  const idlePower = mean(idle.map((p) => (p.summary.powerValid ? p.summary.powerWMean : null)));
+  const idleCpu = mean(idle.map((p) => p.summary.cpuCoresMean));
+  const idleRss = mean(idle.map((p) => p.summary.rssMbMean));
+  if (idle.length) {
+    L.push(`Pembanding **idle** (aplikasi di beranda, ${idle.length} profil): CPU ${fx(idleCpu, 2)} inti, RSS ${fx(idleRss, 0)} MB, daya ${idlePower === null ? 'tidak valid' : `${idlePower.toFixed(2)} W`}.`);
+  } else {
+    L.push('_Tidak ada profil berlabel `idle`, jadi daya bersih model tidak bisa dihitung (yang ditampilkan daya total HP)._');
+  }
+  L.push('');
+
+  // 4.1 per sesi
+  const paired = pairSessions(sessions, profiles).filter((x) => x.sum);
+  L.push('### 4.1 Per sesi (sesi Rekam 60 dtk + profil adb pada waktu yang sama)');
+  L.push('');
+  if (paired.length === 0) {
+    L.push('_Tidak ada profil yang rentang waktunya cocok dengan sesi. Jalankan profil **sebelum** menekan Rekam 60 dtk dan biarkan sampai sesi selesai._');
+    L.push('');
+  } else {
+    L.push('| Mode | Mulai | FPS | Model (ms) | CPU (inti) | RSS rata²/puncak (MB) | PSS puncak (MB) | Daya (W) | Daya bersih (W) | Energi/bingkai (mJ) | Suhu baterai (°C) | Suhu CPU (°C) | Thermal maks |');
+    L.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+    for (const x of paired) {
+      const s = x.session;
+      const u = x.sum;
+      const net = u.powerValid && idlePower !== null ? u.powerWMean - idlePower : null;
+      const measuredS = Math.max(0.001, s.durationS - 2);
+      const mJ = net !== null && s.frames > 0 ? ((net * measuredS) / s.frames) * 1000 : null;
+      x.netW = net;
+      x.mJ = mJ;
+      L.push(`| ${modeOf(s)} | ${s.startedAt.slice(11, 19)} | ${f1(s.fpsMean)} | ${f1(s.segmentMeanMs)} | ${fx(u.cpuCoresMean, 2)} | ${fx(u.rssMbMean, 0)} / ${fx(u.rssMbMax, 0)} | ${fx(u.pssMbMax, 0)} | ${u.powerValid ? fx(u.powerWMean, 2) : u.charging ? 'dicas (lihat 4.5)' : 'tidak terbaca'} | ${fx(net, 2)} | ${fx(mJ, 0)} | ${fx(u.battTempStartC)}→${fx(u.battTempEndC)} | ${fx(u.cpuTempStartC)}→${fx(u.cpuTempEndC)} | ${u.thermalStatusMax ?? '–'} |`);
+    }
+    L.push('');
+    L.push('**Rumus:** daya bersih = daya rata² sesi − daya rata² idle. Energi per bingkai = daya bersih × (durasi − 2 dtk warm-up) ÷ jumlah bingkai. CPU dalam "inti" = waktu CPU proses ÷ waktu nyata (1,0 = satu inti penuh).');
+    L.push('');
+
+    // 4.2 rata-rata per mode (ulangan)
+    L.push('### 4.2 Rata-rata per mode (± simpangan baku bila ada ulangan)');
+    L.push('');
+    L.push('| Mode | n | FPS | Model (ms) | CPU (inti) | RSS rata² (MB) | Daya bersih (W) | Energi/bingkai (mJ) |');
+    L.push('|---|---|---|---|---|---|---|---|');
+    for (const m of ['deteksi', 'segmentasi']) {
+      const g = paired.filter((x) => modeOf(x.session) === m);
+      if (!g.length) continue;
+      L.push(`| ${m} | ${g.length} | ${fpm(g.map((x) => x.session.fpsMean))} | ${fpm(g.map((x) => x.session.segmentMeanMs))} | ${fpm(g.map((x) => x.sum.cpuCoresMean), 2)} | ${fpm(g.map((x) => x.sum.rssMbMean), 0)} | ${fpm(g.map((x) => x.netW), 2)} | ${fpm(g.map((x) => x.mJ), 0)} |`);
+    }
+    L.push('');
+  }
+
+  // 4.3 uji ketahanan
+  const long = profiles.filter((p) => p.summary.durationS >= 300);
+  L.push('### 4.3 Uji ketahanan (profil ≥ 5 menit)');
+  L.push('');
+  if (!long.length) {
+    L.push('_Belum ada. Jalankan `npm run profile:android -- --label deteksi-10min --duration 600` sambil layar kamera terbuka._');
+  } else {
+    L.push('| Label | Durasi (mnt) | FPS menit pertama → terakhir | Perubahan FPS | Model (ms) menit pertama → terakhir | Suhu CPU (°C) | Suhu baterai (°C) | Thermal maks | Baterai (%) |');
+    L.push('|---|---|---|---|---|---|---|---|---|');
+    for (const p of long) {
+      const u = p.summary;
+      const drop = u.fpsFirstMin && u.fpsLastMin !== null ? ((u.fpsLastMin - u.fpsFirstMin) / u.fpsFirstMin) * 100 : null;
+      L.push(`| ${p.label} | ${fx(u.durationS / 60, 1)} | ${fx(u.fpsFirstMin)} → ${fx(u.fpsLastMin)} | ${drop === null ? '–' : `${drop >= 0 ? '+' : ''}${drop.toFixed(0)}%`} | ${fx(u.modelMsFirstMin, 0)} → ${fx(u.modelMsLastMin, 0)} | ${fx(u.cpuTempStartC)}→${fx(u.cpuTempEndC)} | ${fx(u.battTempStartC)}→${fx(u.battTempEndC)} | ${u.thermalStatusMax ?? '–'} | ${u.levelStart ?? '–'}→${u.levelEnd ?? '–'} |`);
+    }
+    L.push('');
+    L.push('Status thermal Android: 0 = normal, 1 = ringan, 2 = sedang, 3 = berat, 4 = kritis. Penurunan FPS disertai kenaikan suhu menandakan *throttling*.');
+  }
+  L.push('');
+
+  // 4.4 teoretis vs nyata
+  L.push('### 4.4 Ukuran model dan efisiensi komputasi');
+  L.push('');
+  const files = new Map();
+  for (const p of profiles) for (const f of p.models ?? []) files.set(f.name.replace(/^\d+_/, ''), f.bytes);
+  if (files.size) {
+    L.push('| Berkas model di HP | Ukuran (MB) |');
+    L.push('|---|---|');
+    for (const [n, b] of files) L.push(`| \`${n}\` | ${(b / 1048576).toFixed(1)} |`);
+    L.push('');
+  }
+  const det = sessions.filter((s) => modeOf(s) === 'deteksi');
+  const detMs = mean(det.map((s) => s.segmentMeanMs));
+  if (detMs) {
+    L.push(`Deteksi (SSDLite V3†, jurnal Tabel 6): ${DET_MADDS / 1e9} GMAdds per bingkai, ${DET_PARAMS_M} M parameter. Dengan latensi model rata² ${detMs.toFixed(0)} ms, throughput efektif ≈ **${(DET_MADDS / 1e9 / (detMs / 1000)).toFixed(1)} GMAdd/dtk**. Angka ini perkiraan: waktu model proyek termasuk praproses + NMS, dan arsitektur torchvision bisa sedikit berbeda dari jurnal.`);
+  }
+  L.push('Segmentasi: MAdds tidak dihitung karena resolusi internal model LR-ASPP yang diekspor library tidak diketahui (jurnal: 9,74 GMAdds pada 1024×2048).');
+  L.push('');
+  L.push('**Catatan pengukuran:** daya dibaca dari sensor arus & tegangan baterai (`/sys/class/power_supply/battery`), yang resolusinya terbatas dan mencakup seluruh HP (layar, kamera, CPU). Karena itu pembanding idle diperlukan. Profil yang direkam saat HP dicas lewat kabel USB ditandai tidak valid; energinya diukur terpisah di 4.5. Memori RSS/PSS mencakup seluruh proses aplikasi (kamera, UI, model).');
+  L.push('');
+  batterySection(L, batteryTests);
+}
+
+/** 4.5: uji energi dengan kabel dilepas (`npm run profile:android -- --battery-test`). */
+function batterySection(L, tests) {
+  L.push('### 4.5 Uji energi (kabel USB dilepas selama uji)');
+  L.push('');
+  if (!tests.length) {
+    L.push('_Belum ada. Jalankan `npm run profile:android -- --battery-test --label energi-deteksi --minutes 10`, cabut kabel selama uji, lalu colok lagi._');
+    L.push('');
+    return;
+  }
+  const idle = tests.filter((t) => /idle/i.test(t.label));
+  const idleW = mean(idle.map((t) => t.powerW));
+  L.push('| Label | Mode | Durasi (mnt) | Baterai (%) | Energi HP (Wh) | Daya rata² HP (W) | Daya bersih (W) | batterystats aplikasi (mAh) | FPS | Model (ms) | Energi/bingkai (mJ) | Suhu baterai (°C) | Suhu CPU (°C) |');
+  L.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+  for (const t of tests) {
+    const net = t.powerW !== null && idleW !== null && !/idle/i.test(t.label) ? t.powerW - idleW : null;
+    const frames = t.fpsMean ? t.fpsMean * t.durationS : null;
+    const netMJ = net !== null && frames ? ((net * t.durationS) / frames) * 1000 : null;
+    L.push(`| ${t.label} | ${t.mode ?? '–'} | ${fx(t.durationS / 60)} | ${t.levelStart ?? '–'}→${t.levelEnd ?? '–'} | ${fx(t.energyWh, 3)} | ${fx(t.powerW, 2)} | ${fx(net, 2)} | ${fx(t.appBatterystatsMah)} | ${fx(t.fpsMean)} | ${fx(t.modelMsMean, 0)} | ${netMJ !== null ? `${fx(netMJ, 0)} (bersih)` : fx(t.energyPerFrameMJ, 0)} | ${fx(t.battTempStartC)}→${fx(t.battTempEndC)} | ${fx(t.cpuTempStartC)}→${fx(t.cpuTempEndC)} |`);
+  }
+  L.push('');
+  L.push(`**Rumus:** energi HP = penurunan level (%) × kapasitas (${tests[0].capacityMah ?? 4500} mAh) × 3,85 V. Daya rata² = energi ÷ durasi. Energi per bingkai = energi ÷ (FPS rata² × durasi); bila ada uji \`idle\`, dipakai daya bersih (dikurangi idle). Kolom batterystats adalah estimasi Android untuk UID aplikasi (model daya perangkat), bukan pengukuran langsung.`);
+  L.push('');
+  L.push('**Keterbatasan:** level baterai hanya beresolusi 1%, jadi uji minimal 10 menit (penurunan beberapa persen) dan sebaiknya diulang. Energi mencakup seluruh HP (layar, kamera, CPU), sehingga perbandingan antar mode lebih bermakna daripada angka mutlaknya.');
+  L.push('');
+}
+
+export function buildReport(sessions, profiles = [], batteryTests = []) {
   const L = [];
   L.push('# Laporan Sederhana: MobileNetV3 Real-Time di Samsung Galaxy A71');
   L.push('');
   L.push('Dasar: Howard dkk. (2019), *Searching for MobileNetV3*, ICCV 2019, hlm. 1314–1324. Mode deteksi menerapkan §6.3 (SSDLite + MobileNetV3-Large, COCO); mode segmentasi menerapkan §6.4 (LR-ASPP + MobileNetV3-Large). Runtime: react-native-executorch (ExecuTorch, backend XNNPACK, CPU).');
   L.push('');
-  if (sessions.length === 0) return L.concat('_Tidak ada sesi._', '').join('\n');
-  const devices = [...new Set(sessions.map((s) => `${s.device} (Android ${s.osVersion})`))];
+  if (sessions.length === 0 && profiles.length === 0 && batteryTests.length === 0) return L.concat('_Tidak ada data._', '').join('\n');
+  const devices = [
+    ...new Set([
+      ...sessions.map((s) => `${s.device} (Android API ${s.osVersion})`),
+      ...[...profiles, ...batteryTests].map((p) => `${p.device?.model} (Android ${p.device?.android}, ${p.device?.soc})`),
+    ]),
+  ];
   L.push(`Perangkat pada data: ${devices.join('; ')}.`);
   const debug = sessions.filter((s) => s.buildType === 'debug').length;
   if (debug > 0) L.push(`\n> **Peringatan:** ${debug} dari ${sessions.length} sesi berasal dari build *debug*. Angkanya jauh lebih lambat dan tidak boleh dipakai sebagai hasil.`);
@@ -100,8 +265,10 @@ export function buildReport(sessions) {
   L.push('- **Kelas yang ditampilkan.** Mode deteksi hanya menampilkan 13 barang meja kerja dari kelas COCO; ini saringan aplikasi dan tidak mengubah model.');
   L.push('');
 
-  // 4. Catatan manual
-  L.push('## 4. Catatan pengujian (isi manual)');
+  efficiencySection(L, sessions, profiles, batteryTests);
+
+  // 5. Catatan manual
+  L.push('## 5. Catatan pengujian (isi manual)');
   L.push('');
   L.push('- Varian A71 (SM-A715F Snapdragon 730 / 5G Exynos 980), versi Android: ');
   L.push('- Build (release/debug), suhu ruangan, ponsel dingin di awal sesi? ');
@@ -118,10 +285,18 @@ if (process.argv[1] && process.argv[1].endsWith('make_report.mjs')) {
   const oi = args.indexOf('-o');
   const out = oi >= 0 ? args.splice(oi, 2)[1] : 'laporan-a71.md';
   if (args.length === 0) {
-    console.error('Pemakaian: node scripts/make_report.mjs sesi1.json [sesi2.json ...] [-o laporan.md]');
+    console.error('Pemakaian: node scripts/make_report.mjs sesi*.json [profil/*.json ...] [-o laporan.md]');
     process.exit(1);
   }
-  const sessions = args.map((p) => JSON.parse(readFileSync(p, 'utf8')));
-  writeFileSync(out, buildReport(sessions));
-  console.log(`Laporan ditulis ke ${out} (${sessions.length} sesi)`);
+  const all = args.map((p) => JSON.parse(readFileSync(p, 'utf8')));
+  const profiles = all.filter((x) => x.kind === 'profile');
+  const batteryTests = all.filter((x) => x.kind === 'battery-test');
+  // Sesi dari berkas JSON yang dibagikan aplikasi dan dari log `session` yang ditangkap skrip profil.
+  const sessions = [];
+  for (const s of [...all.filter((x) => !x.kind), ...profiles.flatMap((p) => p.sessions ?? []), ...batteryTests.flatMap((b) => b.sessions ?? [])]) {
+    if (!sessions.some((x) => x.startedAt === s.startedAt)) sessions.push(s);
+  }
+  sessions.sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
+  writeFileSync(out, buildReport(sessions, profiles, batteryTests));
+  console.log(`Laporan ditulis ke ${out} (${sessions.length} sesi, ${profiles.length} profil, ${batteryTests.length} uji energi)`);
 }
