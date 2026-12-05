@@ -53,6 +53,8 @@ const LABEL = opt('label', 'sesi').replace(/[^\w.-]+/g, '_');
 const DURATION_S = Number(opt('duration', '70'));
 const OUT_DIR = opt('out', 'profil');
 const BATTERY_TEST = argv.includes('--battery-test');
+// Berhenti otomatis 3 dtk setelah sesi Rekam 60 dtk pertama tertangkap (batas atas tetap --duration).
+const UNTIL_SESSION = argv.includes('--until-session');
 const MINUTES = Number(opt('minutes', '10'));
 const CAPACITY_MAH = Number(opt('capacity-mah', '4500')); // Samsung Galaxy A71: 4500 mAh
 
@@ -93,7 +95,12 @@ const device = {
   model: prop('ro.product.model'),
   android: prop('ro.build.version.release'),
   soc: prop('ro.soc.model') || prop('ro.board.platform'),
-  cores: Number(sh('nproc').trim()) || null,
+  // Jumlah inti fisik ("0-7" → 8); `nproc` bisa lebih kecil saat Android mematikan inti karena panas.
+  cores: (() => {
+    const m = /(\d+)-(\d+)/.exec(sh('cat /sys/devices/system/cpu/possible'));
+    return m ? Number(m[2]) - Number(m[1]) + 1 : Number(sh('nproc').trim()) || null;
+  })(),
+  coresOnline: Number(sh('nproc').trim()) || null,
   serial,
 };
 const clkTck = Number(sh('getconf CLK_TCK 2>/dev/null').trim()) || 100;
@@ -103,7 +110,7 @@ const clockOffsetMs = Number.isFinite(phoneSec) ? phoneSec * 1000 - Date.now() :
 const phoneNow = () => Date.now() + clockOffsetMs;
 
 const models = parseLsModels(sh(`ls -l ${MODEL_DIR} 2>/dev/null`));
-console.log(cyan(`HP: ${device.model} · Android ${device.android} · ${device.soc} · ${device.cores ?? '?'} inti · serial ${serial}`));
+console.log(cyan(`HP: ${device.model} · Android ${device.android} · ${device.soc} · ${device.cores ?? '?'} inti (${device.coresOnline ?? '?'} aktif) · serial ${serial}`));
 console.log(cyan(`Profil "${LABEL}" selama ${DURATION_S} dtk. Ctrl+C untuk berhenti lebih awal.`));
 if (models.length) console.log(cyan(`Model tersimpan: ${models.map((m) => `${m.name} (${(m.bytes / 1048576).toFixed(1)} MB)`).join(', ')}`));
 
@@ -185,7 +192,7 @@ function sample() {
     Object.assign(s, { level: b.level, battTempC: b.tempC, charging: b.charging });
     if (b.charging && !warnedCharging) {
       warnedCharging = true;
-      console.log(yellow('⚠ HP sedang dicas: angka daya/energi profil ini ditandai TIDAK VALID. Pakai Wireless debugging untuk mengukur daya.'));
+      console.log(yellow('⚠ HP sedang dicas lewat kabel: daya live profil ini ditandai TIDAK VALID (metrik lain tetap valid). Energi diukur dengan --battery-test.'));
     }
     const th = parseThermal(sh('dumpsys thermalservice'));
     Object.assign(s, { thermalStatus: th.status, cpuTempC: th.cpuMaxC, skinTempC: th.skinC });
@@ -337,7 +344,13 @@ async function batteryTest() {
 }
 
 sample();
+let sessionSeenAt = null;
 const timer = setInterval(() => {
+  if (UNTIL_SESSION && sessions.length && sessionSeenAt === null) {
+    sessionSeenAt = Date.now();
+    console.log(green('Sesi Rekam tertangkap; profil berhenti sebentar lagi.'));
+  }
+  if (sessionSeenAt !== null && Date.now() - sessionSeenAt >= 3000) return finish();
   if (Date.now() - startedHost >= DURATION_S * 1000) return finish();
   sample();
 }, 1000);
