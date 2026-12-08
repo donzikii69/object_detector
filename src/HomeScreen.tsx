@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import DeviceInfo from 'react-native-device-info';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -32,7 +32,10 @@ export function HomeScreen({ onStart }: { onStart: () => void }) {
     <View style={styles.fill}>
       <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + 24, paddingBottom: 24 }]}>
         <View style={styles.header}>
-          <Text style={styles.title}>Seg Lite</Text>
+          <View style={styles.brand}>
+            <Image source={require('../assets/logo.png')} style={styles.logo} accessibilityLabel="Logo Seg Lite" />
+            <Text style={styles.title}>Seg Lite</Text>
+          </View>
           <Text style={styles.subtitle}>Deteksi barang meja kerja real-time di perangkat</Text>
         </View>
 
@@ -91,6 +94,8 @@ const styles = StyleSheet.create({
   fill: { flex: 1, backgroundColor: colors.bg },
   content: { paddingHorizontal: 16, gap: 14 },
   header: { gap: 4, marginBottom: 6 },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  logo: { width: 56, height: 56, borderRadius: 14 },
   title: { color: colors.accent, fontSize: 32, fontWeight: '800' },
   subtitle: { color: colors.muted, fontSize: 14 },
   card: { backgroundColor: '#121923', borderRadius: 14, borderWidth: 1, borderColor: colors.border, padding: 14, gap: 10 },
