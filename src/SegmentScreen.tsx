@@ -16,7 +16,7 @@ import { models, useSemanticSegmenter } from 'react-native-executorch';
 import type { ImageBuffer } from 'react-native-executorch/cv';
 
 import { describeError, Diagnostics, type DiagKind, type LogLevel } from './diagnostics';
-import { modelSquareOnScreen, uprightSize } from './geometry';
+import { boxOnScreen, labelBox, modelSquareOnScreen, uprightSize } from './geometry';
 import { vocClassName } from './labels';
 import { classRgb, colorKeyToClass, makeColormap } from './palette';
 import { classMapFromRgba, classShares, componentsFromClassMap, type Component } from './segmentation';
@@ -71,19 +71,25 @@ function textOn([r, g, b]: [number, number, number]) {
 }
 
 /** Kotak pembatas satu area segmentasi + nama kelas di kiri atas (gaya sama dengan mode deteksi). */
-function AreaBox({ comp, area }: { comp: Component; area: { x: number; y: number; w: number; h: number } }) {
+function AreaBox({
+  comp,
+  area,
+  view,
+}: {
+  comp: Component;
+  area: { x: number; y: number; w: number; h: number };
+  view: { width: number; height: number };
+}) {
+  // Koordinat layar dipotong ke batas layar (persegi model bisa lebih lebar dari layar).
+  const r = boxOnScreen(comp, area, view.width, view.height);
+  if (!r) return null;
   const rgb = classRgb(comp.cls);
   const color = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
-  const left = area.x + comp.x * area.w;
-  const top = area.y + comp.y * area.h;
-  // Label di atas sisi kiri atas kotak; bila tidak muat di atas layar, taruh di dalam kotak.
-  const labelOutside = top >= LABEL_H;
+  // Label di atas sisi kiri atas kotak; bila tidak muat, di dalam kotak. Lebarnya dibatasi tepi kanan layar.
+  const lb = labelBox(r, view.width, LABEL_H);
   return (
-    <View
-      pointerEvents="none"
-      style={[styles.box, { left, top, width: comp.w * area.w, height: comp.h * area.h, borderColor: color }]}
-    >
-      <View style={[styles.label, { backgroundColor: color, top: labelOutside ? -LABEL_H : 0 }]}>
+    <View pointerEvents="none" style={[styles.box, { left: r.x, top: r.y, width: r.w, height: r.h, borderColor: color }]}>
+      <View style={[styles.label, { backgroundColor: color, top: lb.top, maxWidth: lb.maxWidth }]}>
         <Text style={[styles.labelText, { color: textOn(rgb) }]} numberOfLines={1}>
           {vocClassName(comp.cls)}
         </Text>
@@ -314,7 +320,7 @@ export function SegmentScreen({ onBack, onSwitchMode }: { onBack: () => void; on
       {overlay && rect && (
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
           {overlay.comps.map((c, i) => (
-            <AreaBox key={`${c.cls}-${i}`} comp={c} area={rect} />
+            <AreaBox key={`${c.cls}-${i}`} comp={c} area={rect} view={view} />
           ))}
         </View>
       )}
@@ -412,7 +418,7 @@ const styles = StyleSheet.create({
   metricValue: { color: colors.text, fontSize: 15, fontWeight: '700', fontVariant: ['tabular-nums'] },
   legend: { color: colors.text, fontSize: 11, textAlign: 'center' },
   box: { position: 'absolute', borderWidth: 2, borderRadius: 4 },
-  label: { position: 'absolute', left: -2, height: LABEL_H, paddingHorizontal: 6, justifyContent: 'center', borderRadius: 4, maxWidth: 200 },
+  label: { position: 'absolute', left: 0, height: LABEL_H, paddingHorizontal: 6, justifyContent: 'center', borderRadius: 4, maxWidth: 200 },
   labelText: { fontSize: 12, fontWeight: '700' },
   diag: { color: colors.muted, fontSize: 10, textAlign: 'center', fontVariant: ['tabular-nums'] },
   diagErr: { color: colors.bad, fontSize: 11 },

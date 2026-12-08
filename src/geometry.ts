@@ -30,3 +30,34 @@ export function uprightSize(width: number, height: number, orientation: string):
   const swap = orientation === 'left' || orientation === 'right';
   return swap ? { w: height, h: width } : { w: width, h: height };
 }
+
+/**
+ * Kotak ternormalisasi (0..1 terhadap persegi model) → koordinat layar, DIPOTONG ke batas layar.
+ * Persegi model bisa lebih lebar dari layar (pratinjau `cover` di layar tinggi), jadi tanpa pemotongan
+ * kotak di dekat tepi gambar akan tergambar di luar layar. Mengembalikan null bila sisa kotak < minSize.
+ */
+export function boxOnScreen(
+  norm: { x: number; y: number; w: number; h: number },
+  area: Rect,
+  viewW: number,
+  viewH: number,
+  minSize = 8,
+): Rect | null {
+  const x0 = Math.max(0, area.x + norm.x * area.w);
+  const y0 = Math.max(0, area.y + norm.y * area.h);
+  const x1 = Math.min(viewW, area.x + (norm.x + norm.w) * area.w);
+  const y1 = Math.min(viewH, area.y + (norm.y + norm.h) * area.h);
+  if (x1 - x0 < minSize || y1 - y0 < minSize) return null;
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+/**
+ * Posisi label relatif terhadap kotak: di atas kotak bila muat, selain itu di dalam kotak;
+ * lebar maksimum dibatasi agar tidak melewati tepi kanan layar.
+ */
+export function labelBox(box: Rect, viewW: number, labelH: number, maxW = 200): { top: number; maxWidth: number } {
+  return {
+    top: box.y >= labelH ? -labelH : 0,
+    maxWidth: Math.max(0, Math.min(maxW, viewW - box.x)),
+  };
+}

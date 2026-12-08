@@ -10,7 +10,7 @@ import { models, useObjectDetector } from 'react-native-executorch';
 import type { ImageBuffer } from 'react-native-executorch/cv';
 
 import { describeError, Diagnostics, type DiagKind, type LogLevel } from './diagnostics';
-import { modelSquareOnScreen, uprightSize } from './geometry';
+import { boxOnScreen, labelBox, modelSquareOnScreen, uprightSize } from './geometry';
 import { deskClassIndex, deskClassName } from './labels';
 import { classRgb } from './palette';
 import { SessionRecorder, type SessionSummary } from './session';
@@ -80,19 +80,25 @@ function textOn([r, g, b]: [number, number, number]) {
   return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? '#000' : '#fff';
 }
 
-function DetectionBox({ box, area }: { box: DeskBox; area: { x: number; y: number; w: number; h: number } }) {
+function DetectionBox({
+  box,
+  area,
+  view,
+}: {
+  box: DeskBox;
+  area: { x: number; y: number; w: number; h: number };
+  view: { width: number; height: number };
+}) {
+  // Koordinat layar dipotong ke batas layar (persegi model bisa lebih lebar dari layar).
+  const r = boxOnScreen(box, area, view.width, view.height);
+  if (!r) return null;
   const rgb = classRgb(box.cls);
   const color = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
-  const left = area.x + box.x * area.w;
-  const top = area.y + box.y * area.h;
-  // Label di atas sisi kiri atas kotak; bila tidak muat di atas layar, taruh di dalam kotak.
-  const labelOutside = top >= LABEL_H;
+  // Label di atas sisi kiri atas kotak; bila tidak muat, di dalam kotak. Lebarnya dibatasi tepi kanan layar.
+  const lb = labelBox(r, view.width, LABEL_H);
   return (
-    <View
-      pointerEvents="none"
-      style={[styles.box, { left, top, width: box.w * area.w, height: box.h * area.h, borderColor: color }]}
-    >
-      <View style={[styles.boxLabel, { backgroundColor: color, top: labelOutside ? -LABEL_H : 0 }]}>
+    <View pointerEvents="none" style={[styles.box, { left: r.x, top: r.y, width: r.w, height: r.h, borderColor: color }]}>
+      <View style={[styles.boxLabel, { backgroundColor: color, top: lb.top, maxWidth: lb.maxWidth }]}>
         <Text style={[styles.boxLabelText, { color: textOn(rgb) }]} numberOfLines={1}>
           {deskClassName(box.cls)}
         </Text>
@@ -358,7 +364,7 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
       {detections && rect && (
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
           {detections.boxes.map((b, i) => (
-            <DetectionBox key={`${b.cls}-${i}`} box={b} area={rect} />
+            <DetectionBox key={`${b.cls}-${i}`} box={b} area={rect} view={view} />
           ))}
         </View>
       )}
@@ -458,7 +464,7 @@ const styles = StyleSheet.create({
   metricValue: { color: colors.text, fontSize: 15, fontWeight: '700', fontVariant: ['tabular-nums'] },
   legend: { color: colors.text, fontSize: 11, textAlign: 'center' },
   box: { position: 'absolute', borderWidth: 2, borderRadius: 4 },
-  boxLabel: { position: 'absolute', left: -2, height: LABEL_H, paddingHorizontal: 6, justifyContent: 'center', borderRadius: 4, maxWidth: 200 },
+  boxLabel: { position: 'absolute', left: 0, height: LABEL_H, paddingHorizontal: 6, justifyContent: 'center', borderRadius: 4, maxWidth: 200 },
   boxLabelText: { fontSize: 12, fontWeight: '700' },
   diag: { color: colors.muted, fontSize: 10, textAlign: 'center', fontVariant: ['tabular-nums'] },
   diagErr: { color: colors.bad, fontSize: 11 },
