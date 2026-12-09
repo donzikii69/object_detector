@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Platform, Pressable, Share, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import DeviceInfo from 'react-native-device-info';
 import { useKeepAwake } from 'expo-keep-awake';
@@ -17,9 +17,15 @@ import { SessionRecorder, type SessionSummary } from './session';
 import { FpsCounter, RollingWindow } from './stats';
 import { colors } from './theme';
 
-/** SSDLite + MobileNetV3-Large (Howard dkk., 2019), COCO, 320×320. */
-const MODEL = models.objectDetection.SSDLITE320_MOBILENET_V3_LARGE.XNNPACK_FP32;
-const MODEL_ID = 'ssdlite320-mobilenet-v3-large-xnnpack-fp32';
+/**
+ * SSDLite + MobileNetV3-Large (Howard dkk., 2019), 320×320, dilatih ulang untuk barang meja kerja (model v1).
+ * Model dan daftar label diunduh dari GitHub Release; model .pte di-cache oleh library setelah unduhan pertama.
+ */
+const MODEL_URL = 'https://github.com/donzikii69/seg-lite-models/releases/download/v1/model_v1.pte';
+const LABELS_URL = 'https://github.com/donzikii69/seg-lite-models/releases/download/v1/labels.json';
+/** Arsitektur & praproses sama dengan SSDLite bawaan library (xyxy, /255, ambang bawaan); hanya label yang diganti. */
+const BASE_OPTS = models.objectDetection.SSDLITE320_MOBILENET_V3_LARGE.XNNPACK_FP32.modelOpts;
+const MODEL_ID = 'model-v1-ssdlite320-mobilenet-v3-large';
 /** Resolusi masukan model; resizer langsung menghasilkan ukuran ini. */
 const INPUT_SIZE = 320;
 /** Ambang skor deteksi (bawaan model 0,5; sedikit diturunkan agar barang kecil seperti mouse tetap muncul). */
@@ -65,6 +71,33 @@ interface DeskBox {
 }
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+/** Unduh `labels.json` (`{ "labels": string[] }`) sekali saat layar dibuka. */
+function useRemoteLabels(url: string) {
+  const [labels, setLabels] = useState<string[] | null>(null);
+  const [error, setError] = useState<Error | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(url, { signal: controller.signal })
+      .then((res) => {
+        if (!res.ok) throw new Error(`label HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((json: unknown) => {
+        const list = (json as { labels?: unknown } | null)?.labels;
+        if (!Array.isArray(list) || list.length === 0 || !list.every((l) => typeof l === 'string')) {
+          throw new Error('format labels.json tidak valid (butuh { "labels": string[] })');
+        }
+        setLabels(list);
+      })
+      .catch((e) => {
+        if (controller.signal.aborted) return;
+        setError(e instanceof Error ? e : new Error(String(e)));
+      });
+    return () => controller.abort();
+  }, [url]);
+  return { labels, error };
+}
 
 function Metric({ label, value }: { label: string; value: string }) {
   return (
@@ -130,7 +163,12 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
   const diag = useRef(new Diagnostics()).current;
   const [diagView, setDiagView] = useState(() => diag.snapshot(0));
 
-  const { isReady, error, downloadProgress, detectObjectsWorklet } = useObjectDetector(MODEL);
+  const { labels, error: labelsError } = useRemoteLabels(LABELS_URL);
+  // Selama label belum ada, model belum diunduh (preventLoad); config dikunci pada nilainya oleh library.
+  const modelConfig = useMemo(() => ({ modelPath: MODEL_URL, modelOpts: { ...BASE_OPTS, labels: labels ?? [] } }), [labels]);
+  const detector = useObjectDetector(modelConfig, { preventLoad: labels === null });
+  const { isReady, downloadProgress, detectObjectsWorklet } = detector;
+  const error = labelsError ?? detector.error;
   const { resizer } = useResizer({
     width: INPUT_SIZE,
     height: INPUT_SIZE,
@@ -141,7 +179,7 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
   });
 
   // Fase model untuk HUD dan log. downloadProgress dari library berskala 0–100.
-  const modelPhase = error ? 'gagal' : isReady ? 'siap' : downloadProgress < 100 ? 'unduh' : 'memuat';
+  const modelPhase = error ? 'gagal' : isReady ? 'siap' : labels === null ? 'label' : downloadProgress < 100 ? 'unduh' : 'memuat';
   const modelLabel = modelPhase === 'unduh' ? `unduh ${Math.round(downloadProgress)}%` : modelPhase;
 
   // --- statistik HUD (di thread JS) ---
@@ -163,7 +201,7 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
   const onResult = useCallback(
     (r: Result) => {
       const t0 = performance.now();
-      // Hanya barang meja kerja; kelas COCO lain dibuang.
+      // Hanya barang meja kerja yang dikenal `labels.ts`; label lain dibuang.
       const boxes: DeskBox[] = [];
       for (const d of r.dets) {
         const cls = deskClassIndex(d.label);
@@ -410,14 +448,18 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
         <View style={styles.center} pointerEvents="none">
           <ActivityIndicator color={colors.accent} />
           <Text style={styles.msg}>
-            {downloadProgress < 100 ? `Mengunduh model… ${Math.round(downloadProgress)}%` : 'Memuat model…'}
+            {labels === null
+              ? 'Mengunduh label…'
+              : downloadProgress < 100
+                ? `Mengunduh model… ${Math.round(downloadProgress)}%`
+                : 'Memuat model…'}
           </Text>
         </View>
       )}
       {error && (
         <View style={styles.center}>
           <Text style={[styles.msg, { color: colors.bad }]}>Gagal memuat model: {describeError(error)}</Text>
-          <Text style={styles.sub}>Unduhan pertama butuh internet (±14 MB).</Text>
+          <Text style={styles.sub}>Butuh internet untuk label; unduhan model pertama ±10 MB.</Text>
           <BackButton onPress={onBack} />
         </View>
       )}

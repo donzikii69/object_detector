@@ -43,7 +43,7 @@ export function HomeScreen({ onStart }: { onStart: () => void }) {
           <Text style={styles.body}>
             Aplikasi ini mendeteksi barang di meja kerja lewat kamera secara langsung dan menandainya dengan kotak berlabel.
             Modelnya SSDLite dengan backbone MobileNetV3-Large (Howard dkk., 2019,{' '}
-            <Text style={styles.italic}>Searching for MobileNetV3</Text>), dilatih pada dataset COCO dan dijalankan
+            <Text style={styles.italic}>Searching for MobileNetV3</Text>), dilatih ulang untuk 16 barang meja kerja dan dijalankan
             sepenuhnya di HP dengan ExecuTorch (XNNPACK, CPU). Tidak ada gambar yang dikirim ke server. Di layar kamera, tombol
             "⇄ Segmentasi" membuka mode kedua: segmentasi semantik LR-ASPP (§6.4 jurnal) yang menandai area tiap kelas
             dengan kotak berlabel.
@@ -72,8 +72,7 @@ export function HomeScreen({ onStart }: { onStart: () => void }) {
             })}
           </View>
           <Text style={styles.note}>
-            Barang lain (orang, hewan, kendaraan, dll.) diabaikan. Tumbler dikenali sebagai "Botol/Tumbler" atau "Gelas"
-            karena dataset COCO tidak punya kelas tumbler.
+            Barang lain diabaikan. Tumbler dikenali sebagai "Botol/Tumbler" karena model tidak punya kelas tumbler tersendiri.
           </Text>
         </Card>
       </ScrollView>
@@ -83,7 +82,7 @@ export function HomeScreen({ onStart }: { onStart: () => void }) {
           <Text style={styles.btnText}>Mulai Deteksi</Text>
         </Pressable>
         <Text style={styles.version}>
-          v{DeviceInfo.getVersion()} · SSDLite320 MobileNetV3 Large
+          v{DeviceInfo.getVersion()} · SSDLite320 MobileNetV3 Large · model v1
         </Text>
       </View>
     </View>

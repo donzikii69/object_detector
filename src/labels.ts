@@ -1,29 +1,32 @@
 /**
- * Barang meja kerja yang ditampilkan, dipilih dari 80 kelas COCO milik SSDLite.
- * Deteksi kelas COCO lain (orang, kendaraan, hewan, makanan, …) dibuang.
- * COCO tidak punya kelas "tumbler": tumbler biasanya terdeteksi sebagai `bottle` atau `cup`.
+ * Barang meja kerja yang dikenali model deteksi v1 (SSDLite MobileNetV3-Large dilatih ulang).
+ * `label` sama persis dengan isi `labels.json` di release model (indeks 0 = `background` tidak ditampilkan).
+ * Label yang tidak ada di daftar ini dibuang.
  */
 export const DESK_CLASSES = [
-  { coco: 'book', name: 'Buku' },
-  { coco: 'dining table', name: 'Meja' },
-  { coco: 'tv', name: 'Monitor' },
-  { coco: 'laptop', name: 'Laptop' },
-  { coco: 'mouse', name: 'Mouse' },
-  { coco: 'keyboard', name: 'Keyboard' },
-  { coco: 'cell phone', name: 'HP' },
-  { coco: 'bottle', name: 'Botol/Tumbler' },
-  { coco: 'cup', name: 'Gelas' },
-  { coco: 'chair', name: 'Kursi' },
-  { coco: 'clock', name: 'Jam' },
-  { coco: 'scissors', name: 'Gunting' },
-  { coco: 'remote', name: 'Remote' },
+  { label: 'Book', name: 'Buku' },
+  { label: 'Laptop', name: 'Laptop' },
+  { label: 'Computer mouse', name: 'Mouse' },
+  { label: 'Computer keyboard', name: 'Keyboard' },
+  { label: 'Computer monitor', name: 'Monitor' },
+  { label: 'Mobile phone', name: 'HP' },
+  { label: 'Bottle', name: 'Botol/Tumbler' },
+  { label: 'Mug', name: 'Mug' },
+  { label: 'Coffee cup', name: 'Gelas Kopi' },
+  { label: 'Scissors', name: 'Gunting' },
+  { label: 'Remote control', name: 'Remote' },
+  { label: 'Lamp', name: 'Lampu' },
+  { label: 'Headphones', name: 'Headphone' },
+  { label: 'Pen', name: 'Pena' },
+  { label: 'Calculator', name: 'Kalkulator' },
+  { label: 'Glasses', name: 'Kacamata' },
 ] as const;
 
-const INDEX_BY_COCO = new Map<string, number>(DESK_CLASSES.map((c, i) => [c.coco, i + 1]));
+const INDEX_BY_LABEL = new Map<string, number>(DESK_CLASSES.map((c, i) => [c.label, i + 1]));
 
 /** Indeks kelas meja kerja (1-based, dipakai untuk warna `classRgb`), atau `undefined` bila bukan barang meja kerja. */
-export function deskClassIndex(cocoLabel: string): number | undefined {
-  return INDEX_BY_COCO.get(cocoLabel);
+export function deskClassIndex(label: string): number | undefined {
+  return INDEX_BY_LABEL.get(label);
 }
 
 /** Nama tampilan untuk indeks dari `deskClassIndex`. */
