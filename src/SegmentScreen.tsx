@@ -9,7 +9,7 @@ import { ActivityIndicator, BackHandler, Platform, Pressable, Share, StyleSheet,
 import DeviceInfo from 'react-native-device-info';
 import { useKeepAwake } from 'expo-keep-awake';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Camera, useCameraDevice, useCameraPermission, useFrameOutput, type Frame } from 'react-native-vision-camera';
+import { Camera, CommonResolutions, useCameraDevice, useCameraPermission, useFrameOutput, type Frame } from 'react-native-vision-camera';
 import { useResizer, type GPUFrame } from 'react-native-vision-camera-resizer';
 import { scheduleOnRN } from 'react-native-worklets';
 import { models, useSemanticSegmenter } from 'react-native-executorch';
@@ -165,6 +165,8 @@ export function SegmentScreen({ onBack, onSwitchMode }: { onBack: () => void; on
   );
 
   const frameOutput = useFrameOutput({
+    // Rasio 4:3 sama dengan pratinjau CameraX, agar area model = area yang tampil di layar (lihat LiveScreen).
+    targetResolution: CommonResolutions.VGA_4_3,
     pixelFormat: 'yuv',
     dropFramesWhileBusy: true,
     onFrame(frame: Frame) {

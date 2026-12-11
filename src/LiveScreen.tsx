@@ -3,7 +3,7 @@ import { ActivityIndicator, BackHandler, Platform, Pressable, Share, StyleSheet,
 import DeviceInfo from 'react-native-device-info';
 import { useKeepAwake } from 'expo-keep-awake';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Camera, useCameraDevice, useCameraPermission, useFrameOutput, type Frame } from 'react-native-vision-camera';
+import { Camera, CommonResolutions, useCameraDevice, useCameraPermission, useFrameOutput, type Frame } from 'react-native-vision-camera';
 import { useResizer, type GPUFrame } from 'react-native-vision-camera-resizer';
 import { scheduleOnRN } from 'react-native-worklets';
 import { models, useObjectDetector } from 'react-native-executorch';
@@ -15,6 +15,7 @@ import { deskClassIndex, deskClassName } from './labels';
 import { classRgb } from './palette';
 import { SessionRecorder, type SessionSummary } from './session';
 import { FpsCounter, RollingWindow } from './stats';
+import { BoxTracker, type DeskBox } from './tracking';
 import { colors } from './theme';
 
 /**
@@ -28,12 +29,20 @@ const BASE_OPTS = models.objectDetection.SSDLITE320_MOBILENET_V3_LARGE.XNNPACK_F
 const MODEL_ID = 'model-v1-ssdlite320-mobilenet-v3-large';
 /** Resolusi masukan model; resizer langsung menghasilkan ukuran ini. */
 const INPUT_SIZE = 320;
-/** Ambang skor deteksi (bawaan model 0,5; sedikit diturunkan agar barang kecil seperti mouse tetap muncul). */
-const CONFIDENCE = 0.4;
+/** Ambang skor deteksi (sama dengan bawaan model); lebih rendah dari ini kotak palsu bertambah. */
+const CONFIDENCE = 0.5;
 const MAX_BOXES = 10;
 const SESSION_SECONDS = 60;
 const LABEL_H = 20;
 const BUILD_TYPE = __DEV__ ? 'debug' : 'release';
+/**
+ * Resolusi bingkai untuk model. Rasionya harus sama dengan pratinjau (CameraX memakai 4:3 secara bawaan);
+ * bila berbeda (mis. bawaan VisionCamera 16:9), area yang dilihat model tidak sama dengan yang tampil di layar
+ * dan kotak meleset makin jauh dari tengah.
+ */
+const FRAME_RESOLUTION = CommonResolutions.VGA_4_3;
+/** Build debug: tampilkan garis persegi yang dilihat model, untuk mengecek posisi kotak. */
+const SHOW_MODEL_AREA = __DEV__;
 
 /** Log ke logcat (tag ReactNativeJS); saring di terminal dengan `npm run log:android`. */
 function log(level: LogLevel, msg: string) {
@@ -58,16 +67,6 @@ interface Result {
   resizeMs: number;
   modelMs: number;
   sentAtMs: number;
-}
-
-/** Barang meja kerja yang ditampilkan. */
-interface DeskBox {
-  cls: number;
-  score: number;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
 }
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -189,6 +188,7 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
   const recorder = useRef<SessionRecorder | null>(null);
   const startedIso = useRef('');
   const lastPerfLog = useRef(0);
+  const tracker = useRef(new BoxTracker()).current;
 
   const track = useCallback(
     (kind: DiagKind, msg?: string) => {
@@ -210,10 +210,10 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
         const y = clamp01(d.y);
         boxes.push({ cls, score: d.score, x, y, w: clamp01(d.x + d.w) - x, h: clamp01(d.y + d.h) - y });
       }
-      boxes.sort((a, b) => b.score - a.score);
-      boxes.length = Math.min(boxes.length, MAX_BOXES);
+      // Haluskan antar-frame: kotak tidak loncat-loncat dan deteksi satu-frame tidak berkedip.
+      const shown = tracker.update(boxes, t0).slice(0, MAX_BOXES);
       track('result');
-      setDetections({ boxes, frameW: r.frameW, frameH: r.frameH });
+      setDetections({ boxes: shown, frameW: r.frameW, frameH: r.frameH });
 
       const now = performance.now();
       const uiMs = Math.max(0, Date.now() - r.sentAtMs) + (now - t0);
@@ -223,10 +223,11 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
       // Nama field `segmentMs` dipertahankan agar format JSON sesi tetap sama; isinya waktu model deteksi.
       recorder.current?.add({ resizeMs: r.resizeMs, segmentMs: r.modelMs, uiMs }, now);
     },
-    [fps, modelWin, totalWin, track],
+    [fps, modelWin, totalWin, track, tracker],
   );
 
   const frameOutput = useFrameOutput({
+    targetResolution: FRAME_RESOLUTION,
     pixelFormat: 'yuv',
     dropFramesWhileBusy: true,
     onFrame(frame: Frame) {
@@ -306,6 +307,14 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
     else log('log', `model: ${modelPhase}`);
   }, [modelPhase, error]);
   useEffect(() => log('log', `resizer ${INPUT_SIZE}px: ${resizer ? 'siap' : 'belum'}`), [resizer]);
+  const frameW = detections?.frameW ?? 0;
+  const frameH = detections?.frameH ?? 0;
+  useEffect(() => {
+    if (!frameW || !frameH) return;
+    // Pratinjau 4:3 → bingkai tegak 3:4. Rasio lain berarti kotak tidak akan pas dengan objek di layar.
+    const ok = Math.abs(frameW / frameH - 3 / 4) < 0.01;
+    log(ok ? 'log' : 'warn', `bingkai ${frameW}×${frameH}${ok ? '' : ' — rasio bukan 3:4, kotak bisa meleset dari pratinjau'}`);
+  }, [frameW, frameH]);
 
   // Tombol Back Android kembali ke beranda (kamera ikut dimatikan saat layar ini dilepas).
   useEffect(() => {
@@ -399,6 +408,9 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
         resizeMode="cover"
       />
 
+      {SHOW_MODEL_AREA && rect && (
+        <View pointerEvents="none" style={[styles.modelArea, { left: rect.x, top: rect.y, width: rect.w, height: rect.h }]} />
+      )}
       {detections && rect && (
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
           {detections.boxes.map((b, i) => (
@@ -430,6 +442,7 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
           )}
           <Text style={styles.diag} numberOfLines={1}>
             Kamera {diagView.camFps}/dtk · Hasil {diagView.results} · Lewati {diagView.skips} · Galat {diagView.errors} · Model {modelLabel}
+            {frameW > 0 ? ` · Bingkai ${frameW}×${frameH}` : ''}
           </Text>
           {diagView.lastError !== '' && (
             <Text style={styles.diagErr} numberOfLines={3}>
@@ -506,6 +519,7 @@ const styles = StyleSheet.create({
   metricValue: { color: colors.text, fontSize: 15, fontWeight: '700', fontVariant: ['tabular-nums'] },
   legend: { color: colors.text, fontSize: 11, textAlign: 'center' },
   box: { position: 'absolute', borderWidth: 2, borderRadius: 4 },
+  modelArea: { position: 'absolute', borderWidth: 1, borderStyle: 'dashed', borderColor: 'rgba(255,255,255,0.5)' },
   boxLabel: { position: 'absolute', left: 0, height: LABEL_H, paddingHorizontal: 6, justifyContent: 'center', borderRadius: 4, maxWidth: 200 },
   boxLabelText: { fontSize: 12, fontWeight: '700' },
   diag: { color: colors.muted, fontSize: 10, textAlign: 'center', fontVariant: ['tabular-nums'] },

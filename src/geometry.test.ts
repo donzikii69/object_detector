@@ -16,6 +16,14 @@ test('modelSquareOnScreen: bingkai 720×1280 pada layar 1080×2400 (cover)', () 
   assert.ok(Math.abs(r.y - (2400 - 1350) / 2) < 1e-9);
 });
 
+test('modelSquareOnScreen: bingkai 4:3 (480×640) pada layar 1080×2400, rasio sama dengan pratinjau', () => {
+  const r = modelSquareOnScreen(480, 640, 1080, 2400)!;
+  // s = max(2.25, 3.75) = 3.75 → bingkai 1800×2400, offset x = -360; sisi = 480·3.75 = 1800
+  assert.ok(Math.abs(r.w - 1800) < 1e-9 && Math.abs(r.h - 1800) < 1e-9);
+  assert.ok(Math.abs(r.x - -360) < 1e-9);
+  assert.ok(Math.abs(r.y - 300) < 1e-9);
+});
+
 test('modelSquareOnScreen: bingkai yang persis mengisi layar → persegi di tengah', () => {
   const r = modelSquareOnScreen(1000, 1000, 500, 500)!;
   assert.deepEqual(r, { x: 0, y: 0, w: 500, h: 500 });
