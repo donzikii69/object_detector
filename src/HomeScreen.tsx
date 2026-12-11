@@ -3,17 +3,18 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import DeviceInfo from 'react-native-device-info';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { DESK_CLASSES } from './labels';
+import { ODOL_CLASSES } from './labels';
 import { classRgb } from './palette';
 import { colors } from './theme';
 
-/** Barang meja kerja yang dikenali; indeks di sini + 1 = indeks warna (`classRgb`). */
-const CLASSES = DESK_CLASSES.map((c) => c.name);
+/** Kelas kendaraan ODOL yang dikenali; indeks di sini + 1 = indeks warna (`classRgb`). */
+const CLASSES = ODOL_CLASSES.map((c) => c.name);
 
 const STEPS = [
   'Tekan "Mulai Deteksi" dan izinkan akses kamera.',
-  'Tunggu model selesai diunduh (±14 MB, hanya sekali, butuh internet).',
-  'Arahkan kamera belakang ke meja kerja; barang yang dikenali ditandai kotak dengan namanya di kiri atas.',
+  'Tunggu label dan model selesai diunduh (deteksi ±9 MB, segmentasi ±13 MB; hanya sekali, butuh internet).',
+  'Arahkan kamera belakang ke truk dari samping atau belakang, usahakan seluruh bak terlihat.',
+  'Kotak berwarna menandai truk beserta kelasnya; tombol "⇄ Segmentasi" menandai area bak per piksel.',
   'Tekan "Rekam 60 dtk" bila ingin mengukur kecepatan model.',
 ];
 
@@ -33,20 +34,20 @@ export function HomeScreen({ onStart }: { onStart: () => void }) {
       <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + 24, paddingBottom: 24 }]}>
         <View style={styles.header}>
           <View style={styles.brand}>
-            <Image source={require('../assets/logo.png')} style={styles.logo} accessibilityLabel="Logo Seg Lite" />
-            <Text style={styles.title}>Seg Lite</Text>
+            <Image source={require('../assets/odol.jpeg')} style={styles.logo} accessibilityLabel="Logo Seg Lite ODOL" />
+            <Text style={styles.title}>Seg Lite ODOL</Text>
           </View>
-          <Text style={styles.subtitle}>Deteksi barang meja kerja real-time di perangkat</Text>
+          <Text style={styles.subtitle}>Deteksi & segmentasi truk ODOL real-time di perangkat</Text>
         </View>
 
         <Card title="Tentang">
           <Text style={styles.body}>
-            Aplikasi ini mendeteksi barang di meja kerja lewat kamera secara langsung dan menandainya dengan kotak berlabel.
-            Modelnya SSDLite dengan backbone MobileNetV3-Large (Howard dkk., 2019,{' '}
-            <Text style={styles.italic}>Searching for MobileNetV3</Text>), dilatih ulang untuk 16 barang meja kerja dan dijalankan
-            sepenuhnya di HP dengan ExecuTorch (XNNPACK, CPU). Tidak ada gambar yang dikirim ke server. Di layar kamera, tombol
-            "⇄ Segmentasi" membuka mode kedua: segmentasi semantik LR-ASPP (§6.4 jurnal) yang menandai area tiap kelas
-            dengan kotak berlabel.
+            Aplikasi ini membantu mengenali kendaraan ODOL (Over Dimension Over Loading), yaitu truk yang muatannya
+            melebihi dimensi atau beban bak, langsung dari kamera. Mode deteksi memakai SSDLite dan mode segmentasi memakai
+            LR-ASPP, keduanya dengan backbone MobileNetV3-Large (Howard dkk., 2019,{' '}
+            <Text style={styles.italic}>Searching for MobileNetV3</Text>, §6.3 dan §6.4). Kedua model dilatih ulang pada
+            "Dataset Utama ODOL" (Roboflow Universe, CC BY 4.0) dan dijalankan sepenuhnya di HP dengan ExecuTorch (XNNPACK,
+            CPU). Tidak ada gambar yang dikirim ke server.
           </Text>
         </Card>
 
@@ -59,7 +60,7 @@ export function HomeScreen({ onStart }: { onStart: () => void }) {
           ))}
         </Card>
 
-        <Card title="Barang yang dikenali">
+        <Card title="Kelas yang dikenali">
           <View style={styles.chips}>
             {CLASSES.map((c, i) => {
               const [r, g, b] = classRgb(i + 1);
@@ -72,7 +73,7 @@ export function HomeScreen({ onStart }: { onStart: () => void }) {
             })}
           </View>
           <Text style={styles.note}>
-            Barang lain diabaikan. Tumbler dikenali sebagai "Botol/Tumbler" karena model tidak punya kelas tumbler tersendiri.
+            Kendaraan lain diabaikan. Hasilnya alat bantu visual, bukan pengukuran dimensi atau berat resmi.
           </Text>
         </Card>
       </ScrollView>
@@ -82,7 +83,7 @@ export function HomeScreen({ onStart }: { onStart: () => void }) {
           <Text style={styles.btnText}>Mulai Deteksi</Text>
         </Pressable>
         <Text style={styles.version}>
-          v{DeviceInfo.getVersion()} · SSDLite320 MobileNetV3 Large · model v1
+          v{DeviceInfo.getVersion()} · SSDLite + LR-ASPP MobileNetV3 · model v1_odol
         </Text>
       </View>
     </View>
@@ -95,7 +96,7 @@ const styles = StyleSheet.create({
   header: { gap: 4, marginBottom: 6 },
   brand: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   logo: { width: 56, height: 56, borderRadius: 14 },
-  title: { color: colors.accent, fontSize: 32, fontWeight: '800' },
+  title: { color: colors.accent, fontSize: 28, fontWeight: '800', flexShrink: 1 },
   subtitle: { color: colors.muted, fontSize: 14 },
   card: { backgroundColor: '#121923', borderRadius: 14, borderWidth: 1, borderColor: colors.border, padding: 14, gap: 10 },
   cardTitle: { color: colors.text, fontSize: 16, fontWeight: '700' },

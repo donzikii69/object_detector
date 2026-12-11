@@ -7,7 +7,7 @@
  * dan menahan kotak sebentar bila objek hilang satu-dua frame.
  */
 
-/** Barang meja kerja yang ditampilkan; koordinat ternormalisasi 0..1 terhadap persegi masukan model. */
+/** Objek terdeteksi yang ditampilkan; koordinat ternormalisasi 0..1 terhadap persegi masukan model. */
 export interface DeskBox {
   cls: number;
   score: number;

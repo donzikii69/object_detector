@@ -1,24 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { classRgb } from './palette';
-import { DESK_CLASSES, deskClassIndex, deskClassName } from './labels';
+import { ODOL_CLASSES, odolClassIndex, odolClassName, odolLabelName } from './labels';
 
-test('classRgb: warna valid dan berbeda untuk tiap kelas meja kerja', () => {
+test('classRgb: warna valid dan berbeda untuk tiap kelas ODOL', () => {
   const seen = new Set<string>();
-  for (let i = 1; i <= DESK_CLASSES.length; i++) {
+  for (let i = 1; i <= ODOL_CLASSES.length; i++) {
     const rgb = classRgb(i);
     for (const v of rgb) assert.ok(Number.isInteger(v) && v >= 0 && v <= 255);
     seen.add(rgb.join(','));
   }
-  assert.equal(seen.size, DESK_CLASSES.length);
+  assert.equal(seen.size, ODOL_CLASSES.length);
+  assert.deepEqual(classRgb(2), [220, 50, 47]); // Bak Overload = merah
 });
 
-test('labels: label model v1 dipetakan ke nama Indonesia, label lain dibuang', () => {
-  const i = deskClassIndex('Computer mouse');
-  assert.ok(i !== undefined);
-  assert.equal(deskClassName(i), 'Mouse');
-  assert.equal(deskClassName(deskClassIndex('Bottle')!), 'Botol/Tumbler');
-  assert.equal(deskClassName(deskClassIndex('Glasses')!), 'Kacamata');
-  assert.equal(deskClassIndex('background'), undefined);
-  assert.equal(deskClassIndex('mouse'), undefined);
+test('labels: label model ODOL dipetakan ke nama tampilan, sesuai urutan labels.json', () => {
+  const modelLabels = ['background', 'Bak_Normal', 'Bak_Overload', 'Truk_Boks'];
+  modelLabels.slice(1).forEach((l, k) => assert.equal(odolClassIndex(l), k + 1));
+  assert.equal(odolClassName(odolClassIndex('Bak_Overload')!), 'Bak Overload (ODOL)');
+  assert.equal(odolClassIndex('background'), undefined);
+  assert.equal(odolLabelName('Truk_Boks'), 'Truk Boks');
+  assert.equal(odolLabelName('lain'), 'lain');
 });

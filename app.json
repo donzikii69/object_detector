@@ -1,18 +1,18 @@
 {
   "expo": {
-    "name": "Seg Lite",
-    "slug": "seg-lite",
+    "name": "Seg Lite ODOL",
+    "slug": "seg-lite-odol",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "android": {
-      "package": "com.example.seglite",
+      "package": "com.example.seglite.odol",
       "permissions": [
         "android.permission.CAMERA"
       ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#0A1A35"
+        "backgroundColor": "#12263F"
       }
     },
     "plugins": [
@@ -29,15 +29,10 @@
       ]
     ],
     "ios": {
-      "bundleIdentifier": "com.example.seglite",
+      "bundleIdentifier": "com.example.seglite.odol",
       "deploymentTarget": "17.0",
       "infoPlist": {
-        "NSCameraUsageDescription": "Seg Lite memerlukan kamera untuk mendeteksi barang di meja kerja secara real-time."
-      }
-    },
-    "extra": {
-      "eas": {
-        "projectId": "0a7466c9-ad25-4f27-b022-e32750908f79"
+        "NSCameraUsageDescription": "Seg Lite ODOL memerlukan kamera untuk mendeteksi dan menyegmentasi kendaraan ODOL (Over Dimension Over Loading) secara real-time."
       }
     },
     "owner": "zikran69"

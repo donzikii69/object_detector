@@ -9,7 +9,7 @@
 // Ctrl+C untuk berhenti.
 import { spawn, spawnSync } from 'node:child_process';
 
-const PKG = 'com.example.seglite';
+const PKG = 'com.example.seglite.odol';
 const args = new Set(process.argv.slice(2));
 
 if (args.has('-h') || args.has('--help')) {

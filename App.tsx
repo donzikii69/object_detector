@@ -15,7 +15,7 @@ type Screen = 'home' | 'live' | 'seg';
 export default function App() {
   const [screen, setScreen] = useState<Screen>('home');
   useEffect(() => {
-    // Hanya unduhan model dari Hugging Face yang butuh jaringan; matikan event unduhan anonim.
+    // Hanya unduhan label & model dari GitHub Release yang butuh jaringan; matikan event unduhan anonim.
     setTelemetryEnabled(false);
   }, []);
   return (

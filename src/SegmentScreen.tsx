@@ -1,5 +1,6 @@
 /**
- * Mode segmentasi semantik: LR-ASPP + MobileNetV3-Large (Howard dkk., 2019, §6.4).
+ * Mode segmentasi semantik: LR-ASPP + MobileNetV3-Large (Howard dkk., 2019, §6.4), dilatih ulang untuk
+ * kendaraan ODOL (`v1_odol`, masukan 256×256).
  *
  * Layar terpisah dari mode deteksi (`LiveScreen`) agar perubahan di sini tidak memengaruhi mode deteksi.
  * Hasil ditampilkan sebagai kotak (frame) pembatas tiap area terhubung per kelas + label nama di kiri atas kotak.
@@ -12,21 +13,31 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, CommonResolutions, useCameraDevice, useCameraPermission, useFrameOutput, type Frame } from 'react-native-vision-camera';
 import { useResizer, type GPUFrame } from 'react-native-vision-camera-resizer';
 import { scheduleOnRN } from 'react-native-worklets';
-import { models, useSemanticSegmenter } from 'react-native-executorch';
+import { useSemanticSegmenter } from 'react-native-executorch';
 import type { ImageBuffer } from 'react-native-executorch/cv';
 
 import { describeError, Diagnostics, type DiagKind, type LogLevel } from './diagnostics';
 import { boxOnScreen, labelBox, modelSquareOnScreen, uprightSize } from './geometry';
-import { vocClassName } from './labels';
+import { odolLabelName } from './labels';
+import { SEG_MODEL_ID, SEG_MODEL_URL, useRemoteLabels } from './odol';
 import { classRgb, colorKeyToClass, makeColormap } from './palette';
 import { classMapFromRgba, classShares, componentsFromClassMap, type Component } from './segmentation';
 import { SessionRecorder, type SessionSummary } from './session';
 import { FpsCounter, RollingWindow } from './stats';
 import { colors } from './theme';
 
-const MODEL = models.semanticSegmentation.LRASPP_MOBILENET_V3_LARGE.XNNPACK_INT8;
-const MODEL_ID = 'lraspp-mobilenet-v3-large-xnnpack-int8';
-/** Ukuran masukan (persegi) yang dihasilkan resizer. */
+/**
+ * Praproses model ODOL: normalisasi ImageNet sudah di dalam model, jadi aplikasi cukup memberi RGB 0..1.
+ * (Opsi LR-ASPP bawaan library memakai normalisasi ImageNet di luar model, sehingga tidak bisa dipakai ulang.)
+ */
+const SEG_OPTS = {
+  resizeMode: 'stretch',
+  interpolation: 'linear',
+  outInterpolation: 'linear',
+  normalizeOpts: { alpha: 1 / 255, beta: 0 },
+} as const;
+const MODEL_ID = SEG_MODEL_ID;
+/** Ukuran masukan (persegi) yang dihasilkan resizer; sama dengan ukuran ekspor model (256). */
 const INPUT_SIZE = 256;
 /** Alpha warna kelas dari model; hanya dipakai untuk membedakan piksel berkelas dari latar. */
 const MASK_ALPHA = 255;
@@ -73,10 +84,12 @@ function textOn([r, g, b]: [number, number, number]) {
 /** Kotak pembatas satu area segmentasi + nama kelas di kiri atas (gaya sama dengan mode deteksi). */
 function AreaBox({
   comp,
+  name,
   area,
   view,
 }: {
   comp: Component;
+  name: string;
   area: { x: number; y: number; w: number; h: number };
   view: { width: number; height: number };
 }) {
@@ -91,7 +104,7 @@ function AreaBox({
     <View pointerEvents="none" style={[styles.box, { left: r.x, top: r.y, width: r.w, height: r.h, borderColor: color }]}>
       <View style={[styles.label, { backgroundColor: color, top: lb.top, maxWidth: lb.maxWidth }]}>
         <Text style={[styles.labelText, { color: textOn(rgb) }]} numberOfLines={1}>
-          {vocClassName(comp.cls)}
+          {name}
         </Text>
       </View>
     </View>
@@ -114,7 +127,17 @@ export function SegmentScreen({ onBack, onSwitchMode }: { onBack: () => void; on
   const diag = useRef(new Diagnostics()).current;
   const [diagView, setDiagView] = useState(() => diag.snapshot(0));
 
-  const { isReady, error, downloadProgress, segmentWorklet, labels } = useSemanticSegmenter(MODEL);
+  const { labels: remoteLabels, error: labelsError } = useRemoteLabels();
+  // Selama label belum ada, model belum diunduh (preventLoad); config dikunci pada nilainya oleh library.
+  const modelConfig = useMemo(
+    () => ({ modelPath: SEG_MODEL_URL, modelOpts: { ...SEG_OPTS, labels: remoteLabels ?? [] } }),
+    [remoteLabels],
+  );
+  const segmenter = useSemanticSegmenter(modelConfig, { preventLoad: remoteLabels === null });
+  const { isReady, downloadProgress, segmentWorklet, labels } = segmenter;
+  const error = labelsError ?? segmenter.error;
+  /** Nama tampilan kelas ke-i menurut urutan `labels.json`. */
+  const nameOf = useCallback((i: number) => odolLabelName(String(labels[i] ?? `Kelas ${i}`)), [labels]);
   const { resizer } = useResizer({
     width: INPUT_SIZE,
     height: INPUT_SIZE,
@@ -124,7 +147,7 @@ export function SegmentScreen({ onBack, onSwitchMode }: { onBack: () => void; on
     pixelLayout: 'interleaved', // HWC, sesuai ImageBuffer
   });
 
-  const modelPhase = error ? 'gagal' : isReady ? 'siap' : downloadProgress < 100 ? 'unduh' : 'memuat';
+  const modelPhase = error ? 'gagal' : isReady ? 'siap' : remoteLabels === null ? 'label' : downloadProgress < 100 ? 'unduh' : 'memuat';
   const modelLabel = modelPhase === 'unduh' ? `unduh ${Math.round(downloadProgress)}%` : modelPhase;
 
   const colormap = useMemo(() => makeColormap(labels as readonly string[], MASK_ALPHA), [labels]);
@@ -322,7 +345,7 @@ export function SegmentScreen({ onBack, onSwitchMode }: { onBack: () => void; on
       {overlay && rect && (
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
           {overlay.comps.map((c, i) => (
-            <AreaBox key={`${c.cls}-${i}`} comp={c} area={rect} view={view} />
+            <AreaBox key={`${c.cls}-${i}`} comp={c} name={nameOf(c.cls)} area={rect} view={view} />
           ))}
         </View>
       )}
@@ -333,7 +356,7 @@ export function SegmentScreen({ onBack, onSwitchMode }: { onBack: () => void; on
           <TopButton label="⇄ Deteksi" onPress={onSwitchMode} />
         </View>
         <View style={styles.panel} pointerEvents="none">
-          <Text style={styles.mode}>Mode segmentasi · LR-ASPP (VOC 21 kelas)</Text>
+          <Text style={styles.mode}>Mode segmentasi · LR-ASPP (ODOL 3 kelas)</Text>
           <View style={styles.row}>
             <Metric label="FPS" value={String(hud.fps)} />
             <Metric label="Model" value={`${hud.modelMs.toFixed(0)} ms`} />
@@ -342,7 +365,7 @@ export function SegmentScreen({ onBack, onSwitchMode }: { onBack: () => void; on
           </View>
           {legend.length > 0 && (
             <Text style={styles.legend} numberOfLines={1}>
-              {legend.map(([c, s]) => `${vocClassName(c)} ${Math.round(s * 100)}%`).join(' · ')}
+              {legend.map(([c, s]) => `${nameOf(c)} ${Math.round(s * 100)}%`).join(' · ')}
             </Text>
           )}
           <Text style={styles.diag} numberOfLines={1}>
@@ -365,14 +388,18 @@ export function SegmentScreen({ onBack, onSwitchMode }: { onBack: () => void; on
         <View style={styles.center} pointerEvents="none">
           <ActivityIndicator color={colors.accent} />
           <Text style={styles.msg}>
-            {downloadProgress < 100 ? `Mengunduh model segmentasi… ${Math.round(downloadProgress)}%` : 'Memuat model segmentasi…'}
+            {remoteLabels === null
+              ? 'Mengunduh label…'
+              : downloadProgress < 100
+                ? `Mengunduh model segmentasi… ${Math.round(downloadProgress)}%`
+                : 'Memuat model segmentasi…'}
           </Text>
         </View>
       )}
       {error && (
         <View style={styles.center}>
           <Text style={[styles.msg, { color: colors.bad }]}>Gagal memuat model: {describeError(error)}</Text>
-          <Text style={styles.sub}>Unduhan pertama butuh internet (±4 MB).</Text>
+          <Text style={styles.sub}>Butuh internet untuk label; unduhan model pertama ±13 MB.</Text>
           <TopButton label="← Beranda" onPress={onBack} />
         </View>
       )}

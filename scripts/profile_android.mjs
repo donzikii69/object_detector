@@ -35,7 +35,7 @@ import {
   toCsv,
 } from './profile_lib.mjs';
 
-const PKG = 'com.example.seglite';
+const PKG = 'com.example.seglite.odol';
 const MODEL_DIR = `/storage/emulated/0/Android/data/${PKG}/files/react-native-executorch`;
 const PS = '/sys/class/power_supply/battery';
 

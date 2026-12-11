@@ -9,8 +9,17 @@ function hslToRgb(h: number, s: number, l: number): [number, number, number] {
   return [Math.round(255 * f(0)), Math.round(255 * f(8)), Math.round(255 * f(4))];
 }
 
-/** Warna kelas ke-i (i ≥ 1); sudut emas agar kelas bertetangga mudah dibedakan. */
+/** Warna tetap kelas ODOL (sama dengan palet notebook): Bak Normal hijau, Bak Overload merah, Truk Boks biru. */
+const ODOL_RGB: readonly [number, number, number][] = [
+  [46, 160, 67],
+  [220, 50, 47],
+  [38, 110, 220],
+];
+
+/** Warna kelas ke-i (i ≥ 1): warna ODOL untuk kelas 1..3, selebihnya sudut emas agar mudah dibedakan. */
 export function classRgb(i: number): [number, number, number] {
+  const fixed = ODOL_RGB[i - 1];
+  if (fixed) return [fixed[0], fixed[1], fixed[2]];
   return hslToRgb((i * 137.5) % 360, 85, 55);
 }
 
