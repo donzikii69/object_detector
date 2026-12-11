@@ -29,8 +29,11 @@ const BASE_OPTS = models.objectDetection.SSDLITE320_MOBILENET_V3_LARGE.XNNPACK_F
 const MODEL_ID = 'model-v1-ssdlite320-mobilenet-v3-large';
 /** Resolusi masukan model; resizer langsung menghasilkan ukuran ini. */
 const INPUT_SIZE = 320;
-/** Ambang skor deteksi (sama dengan bawaan model); lebih rendah dari ini kotak palsu bertambah. */
-const CONFIDENCE = 0.5;
+/**
+ * Ambang skor deteksi (bawaan model 0,5). Diturunkan agar kelas yang skornya rendah pada model v1
+ * (Buku, Gunting, Pena, Kacamata) tetap muncul; konsekuensinya sedikit lebih banyak kotak palsu.
+ */
+const CONFIDENCE = 0.4;
 const MAX_BOXES = 10;
 const SESSION_SECONDS = 60;
 const LABEL_H = 20;
@@ -189,6 +192,14 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
   const startedIso = useRef('');
   const lastPerfLog = useRef(0);
   const tracker = useRef(new BoxTracker()).current;
+  // Penghalusan bisa dimatikan dari layar untuk membandingkan; dibaca lewat ref agar `onResult` tidak dibuat ulang.
+  const [smooth, setSmooth] = useState(true);
+  const smoothRef = useRef(smooth);
+  const toggleSmooth = () => {
+    smoothRef.current = !smoothRef.current;
+    tracker.reset();
+    setSmooth(smoothRef.current);
+  };
 
   const track = useCallback(
     (kind: DiagKind, msg?: string) => {
@@ -211,7 +222,7 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
         boxes.push({ cls, score: d.score, x, y, w: clamp01(d.x + d.w) - x, h: clamp01(d.y + d.h) - y });
       }
       // Haluskan antar-frame: kotak tidak loncat-loncat dan deteksi satu-frame tidak berkedip.
-      const shown = tracker.update(boxes, t0).slice(0, MAX_BOXES);
+      const shown = (smoothRef.current ? tracker.update(boxes, t0) : boxes.sort((a, b) => b.score - a.score)).slice(0, MAX_BOXES);
       track('result');
       setDetections({ boxes: shown, frameW: r.frameW, frameH: r.frameH });
 
@@ -422,11 +433,16 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
       <View style={[styles.top, { top: insets.top + 8 }]} pointerEvents="box-none">
         <View style={styles.topBar} pointerEvents="box-none">
           <BackButton onPress={onBack} />
-          {onSwitchMode && (
-            <Pressable style={styles.back} onPress={onSwitchMode} hitSlop={8}>
-              <Text style={styles.chipText}>⇄ Segmentasi</Text>
+          <View style={styles.topActions} pointerEvents="box-none">
+            <Pressable style={styles.back} onPress={toggleSmooth} hitSlop={8}>
+              <Text style={styles.chipText}>Halus: {smooth ? 'on' : 'off'}</Text>
             </Pressable>
-          )}
+            {onSwitchMode && (
+              <Pressable style={styles.back} onPress={onSwitchMode} hitSlop={8}>
+                <Text style={styles.chipText}>⇄ Segmentasi</Text>
+              </Pressable>
+            )}
+          </View>
         </View>
         <View style={styles.panel} pointerEvents="none">
           <View style={styles.row}>
@@ -510,6 +526,7 @@ const styles = StyleSheet.create({
   sub: { color: colors.muted, textAlign: 'center', fontSize: 12 },
   top: { position: 'absolute', left: 10, right: 10, gap: 8 },
   topBar: { flexDirection: 'row', justifyContent: 'space-between' },
+  topActions: { flexDirection: 'row', gap: 8 },
   back: { backgroundColor: colors.panel, borderRadius: 10, borderWidth: 1, borderColor: colors.border, paddingVertical: 8, paddingHorizontal: 12 },
   bottom: { position: 'absolute', left: 10, right: 10, bottom: 0, gap: 8 },
   panel: { backgroundColor: colors.panel, borderRadius: 12, padding: 10, borderWidth: 1, borderColor: colors.border, gap: 8 },

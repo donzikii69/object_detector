@@ -9,8 +9,12 @@ test('iou: kotak identik = 1, terpisah = 0', () => {
   assert.equal(iou(box(1, 0, 0), box(1, 0.5, 0.5)), 0);
 });
 
-test('BoxTracker: kotak baru tampil setelah 2 frame (min-hits)', () => {
-  const t = new BoxTracker();
+test('BoxTracker: bawaan menampilkan kotak baru langsung', () => {
+  assert.equal(new BoxTracker().update([box(1, 0.1, 0.1)], 0).length, 1);
+});
+
+test('BoxTracker: minHits 2 → kotak baru tampil setelah 2 frame', () => {
+  const t = new BoxTracker({ minHits: 2 });
   assert.deepEqual(t.update([box(1, 0.1, 0.1)], 0), []);
   assert.equal(t.update([box(1, 0.1, 0.1)], 100).length, 1);
 });
@@ -25,19 +29,34 @@ test('BoxTracker: posisi dihaluskan dengan EMA', () => {
 test('BoxTracker: kelas berbeda tidak digabung', () => {
   const t = new BoxTracker();
   t.update([box(1, 0.1, 0.1)], 0);
-  assert.deepEqual(t.update([box(2, 0.1, 0.1)], 100), []);
+  const shown = t.update([box(2, 0.1, 0.1)], 40);
+  assert.deepEqual(shown.map((b) => b.cls).sort(), [1, 2]);
 });
 
 test('BoxTracker: kotak ditahan sebentar saat hilang, lalu dibuang', () => {
-  const t = new BoxTracker({ holdMs: 300 });
+  const t = new BoxTracker({ holdMs: 150 });
   t.update([box(1, 0.1, 0.1)], 0);
-  t.update([box(1, 0.1, 0.1)], 100);
-  assert.equal(t.update([], 300).length, 1);
-  assert.equal(t.update([], 401).length, 0);
+  assert.equal(t.update([], 150).length, 1);
+  assert.equal(t.update([], 151).length, 0);
 });
 
-test('BoxTracker: deteksi satu frame tidak pernah tampil', () => {
+test('BoxTracker: objek bergerak cepat tidak meninggalkan kotak bayangan', () => {
   const t = new BoxTracker();
+  t.update([box(1, 0.1, 0.1)], 0);
+  // Bergeser 0,25 (IoU 0) tapi masih dekat → kotak lama dibuang, hanya kotak baru yang tampil.
+  const shown = t.update([box(1, 0.35, 0.1)], 40);
+  assert.equal(shown.length, 1);
+  assert.ok(shown[0] && Math.abs(shown[0].x - 0.35) < 1e-9);
+});
+
+test('BoxTracker: objek sekelas yang jauh tetap ditahan', () => {
+  const t = new BoxTracker();
+  t.update([box(1, 0.0, 0.0)], 0);
+  assert.equal(t.update([box(1, 0.7, 0.7)], 40).length, 2);
+});
+
+test('BoxTracker: minHits 2 → deteksi satu frame tidak pernah tampil', () => {
+  const t = new BoxTracker({ minHits: 2 });
   t.update([box(1, 0.1, 0.1)], 0);
   assert.deepEqual(t.update([], 100), []);
   assert.deepEqual(t.update([box(1, 0.1, 0.1)], 200), []);

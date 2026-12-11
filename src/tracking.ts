@@ -28,7 +28,11 @@ export interface TrackerOptions {
   holdMs: number;
 }
 
-export const DEFAULT_TRACKER_OPTIONS: TrackerOptions = { iouMatch: 0.3, alpha: 0.5, minHits: 2, holdMs: 300 };
+/**
+ * Bawaan dibuat ringan agar kotak tidak tertinggal saat objek bergerak: kotak baru langsung tampil,
+ * posisi didominasi deteksi terbaru, dan kotak lama hanya ditahan sebentar (±3–4 frame pada 23 FPS).
+ */
+export const DEFAULT_TRACKER_OPTIONS: TrackerOptions = { iouMatch: 0.3, alpha: 0.8, minHits: 1, holdMs: 150 };
 
 interface Track {
   box: DeskBox;
@@ -42,6 +46,14 @@ export function iou(a: DeskBox, b: DeskBox): number {
   const inter = ix * iy;
   const union = a.w * a.h + b.w * b.h - inter;
   return union > 0 ? inter / union : 0;
+}
+
+/** Pusat `b` berada dalam jarak 1,5× ukuran kotak dari pusat `a`. */
+function nearby(a: DeskBox, b: DeskBox): boolean {
+  const dx = a.x + a.w / 2 - (b.x + b.w / 2);
+  const dy = a.y + a.h / 2 - (b.y + b.h / 2);
+  const r = 1.5 * Math.max(a.w, a.h, b.w, b.h);
+  return dx * dx + dy * dy <= r * r;
 }
 
 export class BoxTracker {
@@ -82,9 +94,14 @@ export class BoxTracker {
       best.lastSeenMs = nowMs;
     }
 
-    // Track yang tidak terdeteksi: tetap bila masih dalam masa tahan dan sudah pernah tampil.
+    // Track yang tidak terdeteksi: tetap bila masih dalam masa tahan dan sudah pernah tampil, KECUALI ada
+    // kotak baru sekelas di dekatnya — itu objek yang sama yang bergerak cepat, dan kotak lamanya akan
+    // terlihat sebagai "bayangan" yang tertinggal.
+    const movedTo = (t: Track) => born.some((n) => n.box.cls === t.box.cls && nearby(t.box, n.box));
     this.tracks = [
-      ...this.tracks.filter((t) => !unmatched.has(t) || (nowMs - t.lastSeenMs <= holdMs && t.hits >= minHits)),
+      ...this.tracks.filter(
+        (t) => !unmatched.has(t) || (nowMs - t.lastSeenMs <= holdMs && t.hits >= minHits && !movedTo(t)),
+      ),
       ...born,
     ];
 
