@@ -35,6 +35,11 @@
         "NSCameraUsageDescription": "Seg Lite ODOL memerlukan kamera untuk mendeteksi dan menyegmentasi kendaraan ODOL (Over Dimension Over Loading) secara real-time."
       }
     },
-    "owner": "zikran69"
+    "owner": "zikran69",
+    "extra": {
+      "eas": {
+        "projectId": "cc8d38a2-7698-4fbd-9b5e-6841ac766d03"
+      }
+    }
   }
 }
