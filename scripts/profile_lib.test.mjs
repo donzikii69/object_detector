@@ -92,6 +92,7 @@ test('summarizeSamples: daya tidak valid saat dicas, menit pertama vs terakhir',
 });
 
 import { energyFromLevelWh, parseAppUid, parseBatterystatsMah, parseSessionLine, uidLabel } from './profile_lib.mjs';
+import { buildReport, modeOf } from './make_report.mjs';
 
 test('parseSessionLine: dengan dan tanpa awalan [seg]', () => {
   const j = { startedAt: '2026-12-06T10:00:00.000Z', model: 'x', frames: 300 };
@@ -112,4 +113,43 @@ test('UID & batterystats', () => {
 test('energyFromLevelWh', () => {
   assert.ok(Math.abs(energyFromLevelWh(80, 76, 4500) - 0.693) < 1e-9);
   assert.equal(energyFromLevelWh(80, 80, 4500), 0);
+});
+
+test('modeOf dan buildReport memisahkan keempat mode model', () => {
+  assert.equal(modeOf({ model: 'model-v1-ssdlite320-mobilenet-v3-large' }), 'deteksi');
+  assert.equal(modeOf({ model: 'yolo26n-desk-384-xnnpack-fp32' }), 'deteksi-yolo');
+  assert.equal(modeOf({ model: 'lraspp-mobilenet-v3-large-xnnpack-int8' }), 'segmentasi');
+  assert.equal(modeOf({ model: 'yolo26n-seg-desk-384-xnnpack-fp32' }), 'segmentasi-instans');
+
+  const sample = (model, inputSize) => ({
+    startedAt: '2026-12-14T00:00:00.000Z',
+    durationS: 60,
+    model,
+    inputSize,
+    device: 'SM-A715F',
+    osVersion: '33',
+    buildType: 'release',
+    note: '',
+    threads: 'otomatis',
+    frames: 300,
+    fpsMean: 5,
+    resizeMeanMs: 4,
+    segmentMeanMs: 80,
+    segmentP50Ms: 79,
+    segmentP95Ms: 95,
+    segmentMaxMs: 110,
+    uiMeanMs: 3,
+    totalMeanMs: 87,
+    totalP95Ms: 102,
+  });
+  const md = buildReport([
+    sample('model-v1-ssdlite320-mobilenet-v3-large', 320),
+    sample('yolo26n-desk-384-xnnpack-fp32', 384),
+    sample('lraspp-mobilenet-v3-large-xnnpack-int8', 256),
+    sample('yolo26n-seg-desk-384-xnnpack-fp32', 384),
+  ]);
+  assert.ok(md.includes('Mode deteksi: SSDLite'));
+  assert.ok(md.includes('Mode deteksi: YOLO26n'));
+  assert.ok(md.includes('Mode segmentasi semantik: LR-ASPP'));
+  assert.ok(md.includes('Mode segmentasi instans: YOLO26n-seg'));
 });

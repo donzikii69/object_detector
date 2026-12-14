@@ -9,9 +9,31 @@ import { mean, overlapMs, stdev, summarizeSamples, within } from './profile_lib.
 const f0 = (n) => (Number.isFinite(n) ? n.toFixed(0) : '–');
 const f1 = (n) => (Number.isFinite(n) ? n.toFixed(1) : '–');
 
-/** Mode dari ID model di JSON sesi. */
+/** URL metrik evaluasi release v11 YOLO26 (dipakai saat menyusun laporan). */
+export const YOLO_METRICS_URLS = {
+  det: 'https://github.com/donzikii69/yolo26_objt_detect/releases/download/v11/metrics_det.json',
+  seg: 'https://github.com/donzikii69/yolo26_objt_detect/releases/download/v11/metrics_seg.json',
+};
+
+const YOLO_METRICS_FALLBACK = {
+  det: {
+    overall: { 'metrics/precision(B)': 0.5473, 'metrics/recall(B)': 0.4157, 'metrics/mAP50(B)': 0.4275, 'metrics/mAP50-95(B)': 0.29 },
+    per_class: [],
+  },
+  seg: {
+    overall: {
+      'metrics/precision(B)': 0.5207, 'metrics/recall(B)': 0.397, 'metrics/mAP50(B)': 0.407, 'metrics/mAP50-95(B)': 0.2679,
+      'metrics/precision(M)': 0.5258, 'metrics/recall(M)': 0.3937, 'metrics/mAP50(M)': 0.3967, 'metrics/mAP50-95(M)': 0.2323,
+    },
+    per_class: [],
+  },
+};
+
+/** Mode dari ID model di JSON sesi. Urutan cek `yolo26n-seg` sebelum `yolo26n`. */
 export function modeOf(s) {
   const m = String(s.model ?? '');
+  if (m.includes('yolo26n-seg')) return 'segmentasi-instans';
+  if (m.includes('yolo26n')) return 'deteksi-yolo';
   if (m.includes('ssdlite')) return 'deteksi';
   if (m.includes('lraspp')) return 'segmentasi';
   return 'lain';
@@ -23,10 +45,20 @@ const MODE_INFO = {
     model: 'SSDLite320 + MobileNetV3-Large, FP32, masukan 320×320',
     timing: '"Model" = praproses + inferensi + NMS di dalam `detectObjectsWorklet`.',
   },
+  'deteksi-yolo': {
+    title: 'Mode deteksi: YOLO26n (12 kelas benda meja, COCO subset)',
+    model: 'YOLO26n, XNNPACK FP32, masukan 384×384',
+    timing: '"Model" = praproses + inferensi (NMS-free one-to-one) di dalam `detectObjectsWorklet`.',
+  },
   segmentasi: {
-    title: 'Mode segmentasi: LR-ASPP + MobileNetV3-Large (PASCAL VOC)',
+    title: 'Mode segmentasi semantik: LR-ASPP + MobileNetV3-Large (PASCAL VOC)',
     model: 'LR-ASPP + MobileNetV3-Large, INT8, masukan 256×256',
     timing: '"Model" = praproses + inferensi + ArgMax + pewarnaan di dalam `segmentWorklet`.',
+  },
+  'segmentasi-instans': {
+    title: 'Mode segmentasi instans: YOLO26n-seg (12 kelas benda meja, COCO subset)',
+    model: 'YOLO26n-seg, XNNPACK FP32, masukan 384×384',
+    timing: '"Model" = praproses + inferensi + ekstraksi mask di dalam `segmentInstancesWorklet`.',
   },
   lain: { title: 'Model lain', model: '–', timing: '' },
 };
@@ -197,11 +229,11 @@ function batterySection(L, tests) {
   L.push('');
 }
 
-export function buildReport(sessions, profiles = [], batteryTests = []) {
+export function buildReport(sessions, profiles = [], batteryTests = [], yoloMetrics = YOLO_METRICS_FALLBACK) {
   const L = [];
-  L.push('# Laporan Sederhana: MobileNetV3 Real-Time di Samsung Galaxy A71');
+  L.push('# Laporan Sederhana: MobileNetV3 & YOLO26 Real-Time di Samsung Galaxy A71');
   L.push('');
-  L.push('Dasar: Howard dkk. (2019), *Searching for MobileNetV3*, ICCV 2019, hlm. 1314–1324. Mode deteksi menerapkan §6.3 (SSDLite + MobileNetV3-Large, COCO); mode segmentasi menerapkan §6.4 (LR-ASPP + MobileNetV3-Large). Runtime: react-native-executorch (ExecuTorch, backend XNNPACK, CPU).');
+  L.push('Dasar: Howard dkk. (2019), *Searching for MobileNetV3*, ICCV 2019, hlm. 1314–1324 (SSDLite §6.3, LR-ASPP §6.4), serta model pembanding fine-tuned YOLO26n & YOLO26n-seg (AGPL-3.0). Runtime: react-native-executorch (ExecuTorch, backend XNNPACK, CPU).');
   L.push('');
   if (sessions.length === 0 && profiles.length === 0 && batteryTests.length === 0) return L.concat('_Tidak ada data._', '').join('\n');
   const devices = [
@@ -218,7 +250,7 @@ export function buildReport(sessions, profiles = [], batteryTests = []) {
   // 1. Hasil per mode
   L.push('## 1. Hasil per sesi');
   L.push('');
-  const modes = ['deteksi', 'segmentasi', 'lain'].filter((m) => sessions.some((s) => modeOf(s) === m));
+  const modes = ['deteksi', 'deteksi-yolo', 'segmentasi', 'segmentasi-instans', 'lain'].filter((m) => sessions.some((s) => modeOf(s) === m));
   for (const m of modes) {
     const info = MODE_INFO[m];
     L.push(`### ${info.title}`);
@@ -244,6 +276,14 @@ export function buildReport(sessions, profiles = [], batteryTests = []) {
       L.push(`| **Pengukuran ini (deteksi)** | ${s.device}, ExecuTorch XNNPACK FP32, thread ${s.threads ?? '–'} | ${s.inputSize}px | tidak dihitung | model ${f0(s.segmentMeanMs)} ms / total ${f0(s.totalMeanMs)} ms |`);
     }
   }
+  if (sessions.some((s) => modeOf(s) === 'deteksi-yolo')) {
+    const detOv = yoloMetrics?.det?.overall ?? YOLO_METRICS_FALLBACK.det.overall;
+    const map5095 = fx(detOv['metrics/mAP50-95(B)'], 3);
+    const map50 = fx(detOv['metrics/mAP50(B)'], 3);
+    for (const s of sessions.filter((x) => modeOf(x) === 'deteksi-yolo')) {
+      L.push(`| **Pengukuran ini (YOLO26n deteksi)** | ${s.device}, ExecuTorch XNNPACK FP32, thread ${s.threads ?? '–'} | ${s.inputSize}×${s.inputSize} | box mAP50-95 ${map5095} / mAP50 ${map50} (val subset COCO 12 kelas) | model ${f0(s.segmentMeanMs)} ms / total ${f0(s.totalMeanMs)} ms |`);
+    }
+  }
   if (sessions.some((s) => modeOf(s) === 'segmentasi')) {
     L.push('| Jurnal Tabel 8: LR-ASPP + MobileNetV3-Large (OS 16) | Pixel 3, float, 1 inti besar | 512×1024 | mIoU 72,6 (Cityscapes test) | 657 ms |');
     L.push('| Bobot torchvision `lraspp_mobilenet_v3_large` (dipakai proyek) | – | – | mIoU 57,9 (COCO val2017, subset VOC) | – |');
@@ -251,9 +291,36 @@ export function buildReport(sessions, profiles = [], batteryTests = []) {
       L.push(`| **Pengukuran ini (segmentasi)** | ${s.device}, ExecuTorch XNNPACK INT8, thread ${s.threads ?? '–'} | ${s.inputSize}px | tidak dihitung | model ${f0(s.segmentMeanMs)} ms / total ${f0(s.totalMeanMs)} ms |`);
     }
   }
+  if (sessions.some((s) => modeOf(s) === 'segmentasi-instans')) {
+    const segOv = yoloMetrics?.seg?.overall ?? YOLO_METRICS_FALLBACK.seg.overall;
+    const boxMap = fx(segOv['metrics/mAP50-95(B)'], 3);
+    const maskMap = fx(segOv['metrics/mAP50-95(M)'], 3);
+    for (const s of sessions.filter((x) => modeOf(x) === 'segmentasi-instans')) {
+      L.push(`| **Pengukuran ini (YOLO26n-seg)** | ${s.device}, ExecuTorch XNNPACK FP32, thread ${s.threads ?? '–'} | ${s.inputSize}×${s.inputSize} | box ${boxMap} / mask ${maskMap} (mAP50-95 val COCO 12 kelas) | model ${f0(s.segmentMeanMs)} ms / total ${f0(s.totalMeanMs)} ms |`);
+    }
+  }
   L.push('');
   L.push('Perangkat, runtime, jumlah thread, ukuran masukan, dan cakupan waktu berbeda antar baris, jadi bandingkan sebagai **orde besaran**, bukan selisih tepat.');
   L.push('');
+
+  const hasYolo = sessions.some((s) => modeOf(s) === 'deteksi-yolo' || modeOf(s) === 'segmentasi-instans');
+  if (hasYolo) {
+    const detRows = yoloMetrics?.det?.per_class ?? [];
+    const segRows = yoloMetrics?.seg?.per_class ?? [];
+    if (detRows.length || segRows.length) {
+      L.push('### Akurasi per kelas YOLO26n (val2017 subset, 1.573 gambar / 6.434 instans)');
+      L.push('');
+      L.push('| Kelas | Instans | YOLO26n Box mAP50-95 | YOLO26n-seg Box mAP50-95 | YOLO26n-seg Mask mAP50-95 |');
+      L.push('|---|---|---|---|---|');
+      const segByClass = new Map(segRows.map((r) => [r.Class, r]));
+      const rows = detRows.length ? detRows : segRows;
+      for (const r of rows) {
+        const sr = segByClass.get(r.Class);
+        L.push(`| ${r.Class} | ${r.Instances ?? '–'} | ${detRows.length ? fx(r['mAP50-95'], 3) : '–'} | ${sr ? fx(sr['mAP50-95'], 3) : '–'} | ${sr ? fx(sr['Mask-mAP50-95'], 3) : '–'} |`);
+      }
+      L.push('');
+    }
+  }
 
   // 3. Catatan metodologi
   L.push('## 3. Catatan metodologi');
@@ -280,6 +347,16 @@ export function buildReport(sessions, profiles = [], batteryTests = []) {
   return L.join('\n');
 }
 
+async function fetchJsonSafe(url, fallback) {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    if (!res.ok) return fallback;
+    return await res.json();
+  } catch {
+    return fallback;
+  }
+}
+
 if (process.argv[1] && process.argv[1].endsWith('make_report.mjs')) {
   const args = process.argv.slice(2);
   const oi = args.indexOf('-o');
@@ -297,6 +374,13 @@ if (process.argv[1] && process.argv[1].endsWith('make_report.mjs')) {
     if (!sessions.some((x) => x.startedAt === s.startedAt)) sessions.push(s);
   }
   sessions.sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
-  writeFileSync(out, buildReport(sessions, profiles, batteryTests));
+
+  const needYoloDet = sessions.some((s) => modeOf(s) === 'deteksi-yolo');
+  const needYoloSeg = sessions.some((s) => modeOf(s) === 'segmentasi-instans');
+  const yoloMetrics = {
+    det: needYoloDet ? await fetchJsonSafe(YOLO_METRICS_URLS.det, YOLO_METRICS_FALLBACK.det) : YOLO_METRICS_FALLBACK.det,
+    seg: needYoloSeg ? await fetchJsonSafe(YOLO_METRICS_URLS.seg, YOLO_METRICS_FALLBACK.seg) : YOLO_METRICS_FALLBACK.seg,
+  };
+  writeFileSync(out, buildReport(sessions, profiles, batteryTests, yoloMetrics));
   console.log(`Laporan ditulis ke ${out} (${sessions.length} sesi, ${profiles.length} profil, ${batteryTests.length} uji energi)`);
 }

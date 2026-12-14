@@ -98,7 +98,15 @@ function AreaBox({
   );
 }
 
-export function SegmentScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwitchMode: () => void }) {
+export function SegmentScreen({
+  onBack,
+  onSwitchMode,
+  onSwitchModel,
+}: {
+  onBack: () => void;
+  onSwitchMode: () => void;
+  onSwitchModel?: () => void;
+}) {
   useKeepAwake();
   const insets = useSafeAreaInsets();
   const { hasPermission, requestPermission } = useCameraPermission();
@@ -330,7 +338,10 @@ export function SegmentScreen({ onBack, onSwitchMode }: { onBack: () => void; on
       <View style={[styles.top, { top: insets.top + 8 }]} pointerEvents="box-none">
         <View style={styles.topBar} pointerEvents="box-none">
           <TopButton label="← Beranda" onPress={onBack} />
-          <TopButton label="⇄ Deteksi" onPress={onSwitchMode} />
+          <View style={styles.topActions} pointerEvents="box-none">
+            {onSwitchModel && <TopButton label="Model: LR-ASPP" onPress={onSwitchModel} />}
+            <TopButton label="⇄ Deteksi" onPress={onSwitchMode} />
+          </View>
         </View>
         <View style={styles.panel} pointerEvents="none">
           <Text style={styles.mode}>Mode segmentasi · LR-ASPP (VOC 21 kelas)</Text>
@@ -409,7 +420,8 @@ const styles = StyleSheet.create({
   msg: { color: colors.text, textAlign: 'center', fontSize: 14 },
   sub: { color: colors.muted, textAlign: 'center', fontSize: 12 },
   top: { position: 'absolute', left: 10, right: 10, gap: 8 },
-  topBar: { flexDirection: 'row', justifyContent: 'space-between' },
+  topBar: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 },
+  topActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-end' },
   topBtn: { backgroundColor: colors.panel, borderRadius: 10, borderWidth: 1, borderColor: colors.border, paddingVertical: 8, paddingHorizontal: 12 },
   bottom: { position: 'absolute', left: 10, right: 10, bottom: 0, gap: 8 },
   panel: { backgroundColor: colors.panel, borderRadius: 12, padding: 10, borderWidth: 1, borderColor: colors.border, gap: 8 },

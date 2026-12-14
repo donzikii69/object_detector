@@ -6,34 +6,21 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, CommonResolutions, useCameraDevice, useCameraPermission, useFrameOutput, type Frame } from 'react-native-vision-camera';
 import { useResizer, type GPUFrame } from 'react-native-vision-camera-resizer';
 import { scheduleOnRN } from 'react-native-worklets';
-import { models, useObjectDetector } from 'react-native-executorch';
+import { models, useInstanceSegmenter, useObjectDetector, type InstanceSegmenterModel, type ObjectDetectorModel } from 'react-native-executorch';
 import type { ImageBuffer } from 'react-native-executorch/cv';
 
 import { describeError, Diagnostics, type DiagKind, type LogLevel } from './diagnostics';
 import { boxOnScreen, labelBox, modelSquareOnScreen, uprightSize } from './geometry';
-import { deskClassIndex, deskClassName } from './labels';
+import { parseRemoteLabels, type ClassTable } from './labels';
+import { MASK_ALPHA, MASK_GRID, paintMask } from './maskOverlay';
+import { MaskOverlay } from './MaskCanvas';
+import { SSDLITE, YOLO26N_SEG, type DetectorProfile } from './models';
 import { classRgb } from './palette';
 import { SessionRecorder, type SessionSummary } from './session';
 import { FpsCounter, RollingWindow } from './stats';
 import { BoxTracker, type DeskBox } from './tracking';
 import { colors } from './theme';
 
-/**
- * SSDLite + MobileNetV3-Large (Howard dkk., 2019), 320×320, dilatih ulang untuk barang meja kerja (model v1).
- * Model dan daftar label diunduh dari GitHub Release; model .pte di-cache oleh library setelah unduhan pertama.
- */
-const MODEL_URL = 'https://github.com/donzikii69/seg-lite-models/releases/download/v1/model_v1.pte';
-const LABELS_URL = 'https://github.com/donzikii69/seg-lite-models/releases/download/v1/labels.json';
-/** Arsitektur & praproses sama dengan SSDLite bawaan library (xyxy, /255, ambang bawaan); hanya label yang diganti. */
-const BASE_OPTS = models.objectDetection.SSDLITE320_MOBILENET_V3_LARGE.XNNPACK_FP32.modelOpts;
-const MODEL_ID = 'model-v1-ssdlite320-mobilenet-v3-large';
-/** Resolusi masukan model; resizer langsung menghasilkan ukuran ini. */
-const INPUT_SIZE = 320;
-/**
- * Ambang skor deteksi (bawaan model 0,5). Diturunkan agar kelas yang skornya rendah pada model v1
- * (Buku, Gunting, Pena, Kacamata) tetap muncul; konsekuensinya sedikit lebih banyak kotak palsu.
- */
-const CONFIDENCE = 0.4;
 const MAX_BOXES = 10;
 const SESSION_SECONDS = 60;
 const LABEL_H = 20;
@@ -65,6 +52,7 @@ interface RawDetection {
 /** Hasil satu bingkai dari worklet ke thread JS. */
 interface Result {
   dets: RawDetection[];
+  mask: Uint8Array | null;
   frameW: number;
   frameH: number;
   resizeMs: number;
@@ -74,24 +62,20 @@ interface Result {
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
-/** Unduh `labels.json` (`{ "labels": string[] }`) sekali saat layar dibuka. */
+/** Unduh `labels.json` (`string[]` atau `{ "labels": string[] }`) sekali saat layar dibuka. */
 function useRemoteLabels(url: string) {
   const [labels, setLabels] = useState<string[] | null>(null);
   const [error, setError] = useState<Error | null>(null);
   useEffect(() => {
+    setLabels(null);
+    setError(null);
     const controller = new AbortController();
     fetch(url, { signal: controller.signal })
       .then((res) => {
         if (!res.ok) throw new Error(`label HTTP ${res.status}`);
         return res.json();
       })
-      .then((json: unknown) => {
-        const list = (json as { labels?: unknown } | null)?.labels;
-        if (!Array.isArray(list) || list.length === 0 || !list.every((l) => typeof l === 'string')) {
-          throw new Error('format labels.json tidak valid (butuh { "labels": string[] })');
-        }
-        setLabels(list);
-      })
+      .then((json: unknown) => setLabels(parseRemoteLabels(json)))
       .catch((e) => {
         if (controller.signal.aborted) return;
         setError(e instanceof Error ? e : new Error(String(e)));
@@ -117,10 +101,12 @@ function textOn([r, g, b]: [number, number, number]) {
 
 function DetectionBox({
   box,
+  classes,
   area,
   view,
 }: {
   box: DeskBox;
+  classes: ClassTable;
   area: { x: number; y: number; w: number; h: number };
   view: { width: number; height: number };
 }) {
@@ -135,7 +121,7 @@ function DetectionBox({
     <View pointerEvents="none" style={[styles.box, { left: r.x, top: r.y, width: r.w, height: r.h, borderColor: color }]}>
       <View style={[styles.boxLabel, { backgroundColor: color, top: lb.top, maxWidth: lb.maxWidth }]}>
         <Text style={[styles.boxLabelText, { color: textOn(rgb) }]} numberOfLines={1}>
-          {deskClassName(box.cls)}
+          {classes.name(box.cls)}
         </Text>
       </View>
     </View>
@@ -150,35 +136,75 @@ function BackButton({ onPress }: { onPress: () => void }) {
   );
 }
 
-export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwitchMode?: () => void }) {
+export interface LiveScreenProps {
+  profile: DetectorProfile;
+  onBack: () => void;
+  onSwitchMode?: () => void;
+  switchModeLabel?: string;
+  onSwitchModel?: () => void;
+}
+
+export function LiveScreen({ profile, onBack, onSwitchMode, switchModeLabel = '⇄ Segmentasi', onSwitchModel }: LiveScreenProps) {
   useKeepAwake();
   const insets = useSafeAreaInsets();
   const { hasPermission, requestPermission } = useCameraPermission();
   const device = useCameraDevice('back');
 
+  const inputSize = profile.inputSize;
+  const confidence = profile.confidence;
+  const isSegment = profile.task === 'segment';
+
   const [view, setView] = useState({ width: 0, height: 0 });
   const [active, setActive] = useState(true);
-  const [detections, setDetections] = useState<{ boxes: DeskBox[]; frameW: number; frameH: number } | null>(null);
+  const [detections, setDetections] = useState<{ boxes: DeskBox[]; mask: Uint8Array | null; frameW: number; frameH: number } | null>(null);
   const [hud, setHud] = useState({ fps: 0, modelMs: 0, modelP95: 0, totalMs: 0 });
   const [summary, setSummary] = useState<SessionSummary | null>(null);
   const [recording, setRecording] = useState(false);
   const diag = useRef(new Diagnostics()).current;
   const [diagView, setDiagView] = useState(() => diag.snapshot(0));
 
-  const { labels, error: labelsError } = useRemoteLabels(LABELS_URL);
+  const { labels, error: labelsError } = useRemoteLabels(profile.labelsUrl);
   // Selama label belum ada, model belum diunduh (preventLoad); config dikunci pada nilainya oleh library.
-  const modelConfig = useMemo(() => ({ modelPath: MODEL_URL, modelOpts: { ...BASE_OPTS, labels: labels ?? [] } }), [labels]);
-  const detector = useObjectDetector(modelConfig, { preventLoad: labels === null });
-  const { isReady, downloadProgress, detectObjectsWorklet } = detector;
-  const error = labelsError ?? detector.error;
+  const detConfig = useMemo<ObjectDetectorModel<'xyxy', string>>(
+    () => ({
+      modelPath: isSegment ? SSDLITE.modelPath : profile.modelPath,
+      modelOpts: { ...(profile.detectorOpts ?? SSDLITE.detectorOpts!), labels: labels ?? [] },
+    }),
+    [isSegment, profile, labels],
+  );
+  const segConfig = useMemo<InstanceSegmenterModel<'xyxy', string>>(
+    () => ({
+      modelPath: isSegment ? profile.modelPath : YOLO26N_SEG.modelPath,
+      modelOpts: { ...(profile.segmenterOpts ?? YOLO26N_SEG.segmenterOpts!), labels: labels ?? [] },
+    }),
+    [isSegment, profile, labels],
+  );
+  const detector = useObjectDetector(detConfig, { preventLoad: isSegment || labels === null });
+  const segmenter = useInstanceSegmenter(segConfig, { preventLoad: !isSegment || labels === null });
+  const activeHook = isSegment ? segmenter : detector;
+  const { isReady, downloadProgress } = activeHook;
+  const error = labelsError ?? activeHook.error;
+  const detectObjectsWorklet = isSegment ? undefined : detector.detectObjectsWorklet;
+  const segmentInstancesWorklet = isSegment ? segmenter.segmentInstancesWorklet : undefined;
+
   const { resizer } = useResizer({
-    width: INPUT_SIZE,
-    height: INPUT_SIZE,
+    width: inputSize,
+    height: inputSize,
     channelOrder: 'rgb',
     dataType: 'uint8',
     scaleMode: 'cover',
     pixelLayout: 'interleaved', // HWC, sesuai ImageBuffer
   });
+
+  // Peta label -> RGB untuk mewarnai mask di worklet agar sama persis dengan warna kotak.
+  const colorByLabel = useMemo(() => {
+    const out: Record<string, readonly [number, number, number]> = {};
+    for (const c of profile.classes.entries) {
+      const idx = profile.classes.index(c.label);
+      if (idx !== undefined) out[c.label] = classRgb(idx);
+    }
+    return out;
+  }, [profile]);
 
   // Fase model untuk HUD dan log. downloadProgress dari library berskala 0–100.
   const modelPhase = error ? 'gagal' : isReady ? 'siap' : labels === null ? 'label' : downloadProgress < 100 ? 'unduh' : 'memuat';
@@ -212,10 +238,10 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
   const onResult = useCallback(
     (r: Result) => {
       const t0 = performance.now();
-      // Hanya barang meja kerja yang dikenal `labels.ts`; label lain dibuang.
+      // Hanya barang meja kerja yang dikenal `profile.classes`; label lain dibuang.
       const boxes: DeskBox[] = [];
       for (const d of r.dets) {
-        const cls = deskClassIndex(d.label);
+        const cls = profile.classes.index(d.label);
         if (cls === undefined) continue;
         const x = clamp01(d.x);
         const y = clamp01(d.y);
@@ -224,17 +250,17 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
       // Haluskan antar-frame: kotak tidak loncat-loncat dan deteksi satu-frame tidak berkedip.
       const shown = (smoothRef.current ? tracker.update(boxes, t0) : boxes.sort((a, b) => b.score - a.score)).slice(0, MAX_BOXES);
       track('result');
-      setDetections({ boxes: shown, frameW: r.frameW, frameH: r.frameH });
+      setDetections({ boxes: shown, mask: r.mask, frameW: r.frameW, frameH: r.frameH });
 
       const now = performance.now();
       const uiMs = Math.max(0, Date.now() - r.sentAtMs) + (now - t0);
       fps.tick(now);
       modelWin.push(r.modelMs);
       totalWin.push(r.resizeMs + r.modelMs + uiMs);
-      // Nama field `segmentMs` dipertahankan agar format JSON sesi tetap sama; isinya waktu model deteksi.
+      // Nama field `segmentMs` dipertahankan agar format JSON sesi tetap sama; isinya waktu model.
       recorder.current?.add({ resizeMs: r.resizeMs, segmentMs: r.modelMs, uiMs }, now);
     },
-    [fps, modelWin, totalWin, track, tracker],
+    [fps, modelWin, totalWin, track, tracker, profile],
   );
 
   const frameOutput = useFrameOutput({
@@ -243,8 +269,10 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
     dropFramesWhileBusy: true,
     onFrame(frame: Frame) {
       'worklet';
-      if (!resizer || !detectObjectsWorklet) {
-        scheduleOnRN(onStatus, 'skip', `resizer=${resizer ? 'ada' : 'tidak'}, model=${detectObjectsWorklet ? 'ada' : 'tidak'}`);
+      const runDet = detectObjectsWorklet;
+      const runSeg = segmentInstancesWorklet;
+      if (!resizer || (isSegment ? !runSeg : !runDet)) {
+        scheduleOnRN(onStatus, 'skip', `resizer=${resizer ? 'ada' : 'tidak'}, model=${(isSegment ? runSeg : runDet) ? 'ada' : 'tidak'}`);
         frame.dispose();
         return;
       }
@@ -252,44 +280,81 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
       let stage = 'resize';
       try {
         const t0 = performance.now();
-        // 1) GPU: putar ke tegak, potong persegi tengah, YUV → RGB uint8 320×320.
+        // 1) GPU: putar ke tegak, potong persegi tengah, YUV → RGB uint8 `inputSize×inputSize`.
         resized = resizer.resize(frame);
         stage = 'buffer';
         const input: ImageBuffer = {
           data: new Uint8Array(resized.getPixelBuffer()),
-          width: INPUT_SIZE,
-          height: INPUT_SIZE,
+          width: inputSize,
+          height: inputSize,
           format: 'rgb',
           layout: 'hwc',
         };
         const t1 = performance.now();
-        // 2) Model: praproses + inferensi SSDLite + NMS, sinkron di thread ini.
-        stage = 'deteksi';
-        const found = detectObjectsWorklet(input, { confidenceThreshold: CONFIDENCE });
-        const t2 = performance.now();
-        stage = 'kirim';
-        // Dipetakan inline: memanggil fungsi JS biasa (tanpa 'worklet') dari thread ini akan gagal.
+        // 2) Model: praproses + inferensi + NMS (serta ekstraksi mask bila mode segmentasi), sinkron di thread ini.
+        stage = isSegment ? 'segment' : 'deteksi';
         const dets: RawDetection[] = [];
-        for (const d of found) {
-          const b = d.box;
-          dets.push({
-            label: String(d.label),
-            score: d.confidence,
-            x: b.xmin / INPUT_SIZE,
-            y: b.ymin / INPUT_SIZE,
-            w: (b.xmax - b.xmin) / INPUT_SIZE,
-            h: (b.ymax - b.ymin) / INPUT_SIZE,
+        let maskOut: Uint8Array | null = null;
+        if (isSegment) {
+          const found = runSeg!(input, { confidenceThreshold: confidence });
+          const t2 = performance.now();
+          stage = 'kirim';
+          const rgba = new Uint8Array(MASK_GRID * MASK_GRID * 4);
+          let painted = false;
+          for (const d of found) {
+            const b = d.box;
+            const label = String(d.label);
+            dets.push({
+              label,
+              score: d.confidence,
+              x: b.xmin / inputSize,
+              y: b.ymin / inputSize,
+              w: (b.xmax - b.xmin) / inputSize,
+              h: (b.ymax - b.ymin) / inputSize,
+            });
+            const rgb = colorByLabel[label];
+            if (rgb) {
+              paintMask(rgba, MASK_GRID, d.mask.data, d.mask.width, d.mask.height, b, rgb, MASK_ALPHA);
+              painted = true;
+            }
+          }
+          if (painted) maskOut = rgba;
+          const up = uprightSize(frame.width, frame.height, frame.orientation);
+          scheduleOnRN(onResult, {
+            dets,
+            mask: maskOut,
+            frameW: up.w,
+            frameH: up.h,
+            resizeMs: t1 - t0,
+            modelMs: t2 - t1,
+            sentAtMs: Date.now(),
+          });
+        } else {
+          const found = runDet!(input, { confidenceThreshold: confidence });
+          const t2 = performance.now();
+          stage = 'kirim';
+          for (const d of found) {
+            const b = d.box;
+            dets.push({
+              label: String(d.label),
+              score: d.confidence,
+              x: b.xmin / inputSize,
+              y: b.ymin / inputSize,
+              w: (b.xmax - b.xmin) / inputSize,
+              h: (b.ymax - b.ymin) / inputSize,
+            });
+          }
+          const up = uprightSize(frame.width, frame.height, frame.orientation);
+          scheduleOnRN(onResult, {
+            dets,
+            mask: null,
+            frameW: up.w,
+            frameH: up.h,
+            resizeMs: t1 - t0,
+            modelMs: t2 - t1,
+            sentAtMs: Date.now(),
           });
         }
-        const up = uprightSize(frame.width, frame.height, frame.orientation);
-        scheduleOnRN(onResult, {
-          dets,
-          frameW: up.w,
-          frameH: up.h,
-          resizeMs: t1 - t0,
-          modelMs: t2 - t1,
-          sentAtMs: Date.now(),
-        });
       } catch (e) {
         // Jangan ditelan diam-diam: kirim ke HUD dan logcat. (Galat saat kamera dilepas juga lewat sini.)
         const m = (e as { message?: unknown } | null)?.message;
@@ -317,7 +382,7 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
     if (modelPhase === 'gagal') log('error', `model gagal: ${describeError(error)}`);
     else log('log', `model: ${modelPhase}`);
   }, [modelPhase, error]);
-  useEffect(() => log('log', `resizer ${INPUT_SIZE}px: ${resizer ? 'siap' : 'belum'}`), [resizer]);
+  useEffect(() => log('log', `resizer ${inputSize}px: ${resizer ? 'siap' : 'belum'}`), [inputSize, resizer]);
   const frameW = detections?.frameW ?? 0;
   const frameH = detections?.frameH ?? 0;
   useEffect(() => {
@@ -349,7 +414,7 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
         lastPerfLog.current = now;
         log(
           'log',
-          `perf mode=deteksi fps=${fps.fps(now)} model=${modelWin.mean().toFixed(1)} p95=${modelWin.p95().toFixed(1)} total=${totalWin.mean().toFixed(1)}`,
+          `perf mode=${profile.key} fps=${fps.fps(now)} model=${modelWin.mean().toFixed(1)} p95=${modelWin.p95().toFixed(1)} total=${totalWin.mean().toFixed(1)}`,
         );
       }
       const rec = recorder.current;
@@ -358,8 +423,8 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
         setRecording(false);
         const done = rec.summarize(
             {
-              model: MODEL_ID,
-              inputSize: INPUT_SIZE,
+              model: profile.modelId,
+              inputSize: profile.inputSize,
               device: DeviceInfo.getModel(),
               osVersion: String(Platform.Version),
               buildType: BUILD_TYPE,
@@ -374,7 +439,7 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
       }
     }, 250);
     return () => clearInterval(id);
-  }, [fps, modelWin, totalWin, diag]);
+  }, [fps, modelWin, totalWin, diag, profile]);
 
   const startSession = () => {
     setSummary(null);
@@ -422,10 +487,11 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
       {SHOW_MODEL_AREA && rect && (
         <View pointerEvents="none" style={[styles.modelArea, { left: rect.x, top: rect.y, width: rect.w, height: rect.h }]} />
       )}
+      {detections?.mask && rect && <MaskOverlay rgba={detections.mask} grid={MASK_GRID} area={rect} />}
       {detections && rect && (
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
           {detections.boxes.map((b, i) => (
-            <DetectionBox key={`${b.cls}-${i}`} box={b} area={rect} view={view} />
+            <DetectionBox key={`${b.cls}-${i}`} box={b} classes={profile.classes} area={rect} view={view} />
           ))}
         </View>
       )}
@@ -437,14 +503,20 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
             <Pressable style={styles.back} onPress={toggleSmooth} hitSlop={8}>
               <Text style={styles.chipText}>Halus: {smooth ? 'on' : 'off'}</Text>
             </Pressable>
+            {onSwitchModel && (
+              <Pressable style={styles.back} onPress={onSwitchModel} hitSlop={8}>
+                <Text style={styles.chipText}>Model: {profile.title}</Text>
+              </Pressable>
+            )}
             {onSwitchMode && (
               <Pressable style={styles.back} onPress={onSwitchMode} hitSlop={8}>
-                <Text style={styles.chipText}>⇄ Segmentasi</Text>
+                <Text style={styles.chipText}>{switchModeLabel}</Text>
               </Pressable>
             )}
           </View>
         </View>
         <View style={styles.panel} pointerEvents="none">
+          <Text style={styles.mode}>{profile.subtitle}</Text>
           <View style={styles.row}>
             <Metric label="FPS" value={String(hud.fps)} />
             <Metric label="Model" value={`${hud.modelMs.toFixed(0)} ms`} />
@@ -453,7 +525,7 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
           </View>
           {legend.length > 0 && (
             <Text style={styles.legend} numberOfLines={1}>
-              {legend.map((b) => `${deskClassName(b.cls)} ${Math.round(b.score * 100)}%`).join(' · ')}
+              {legend.map((b) => `${profile.classes.name(b.cls)} ${Math.round(b.score * 100)}%`).join(' · ')}
             </Text>
           )}
           <Text style={styles.diag} numberOfLines={1}>
@@ -488,7 +560,7 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
       {error && (
         <View style={styles.center}>
           <Text style={[styles.msg, { color: colors.bad }]}>Gagal memuat model: {describeError(error)}</Text>
-          <Text style={styles.sub}>Butuh internet untuk label; unduhan model pertama ±10 MB.</Text>
+          <Text style={styles.sub}>Butuh internet untuk label; unduhan model pertama ±{profile.downloadMb} MB.</Text>
           <BackButton onPress={onBack} />
         </View>
       )}
@@ -525,11 +597,12 @@ const styles = StyleSheet.create({
   msg: { color: colors.text, textAlign: 'center', fontSize: 14 },
   sub: { color: colors.muted, textAlign: 'center', fontSize: 12 },
   top: { position: 'absolute', left: 10, right: 10, gap: 8 },
-  topBar: { flexDirection: 'row', justifyContent: 'space-between' },
-  topActions: { flexDirection: 'row', gap: 8 },
+  topBar: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 },
+  topActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-end' },
   back: { backgroundColor: colors.panel, borderRadius: 10, borderWidth: 1, borderColor: colors.border, paddingVertical: 8, paddingHorizontal: 12 },
   bottom: { position: 'absolute', left: 10, right: 10, bottom: 0, gap: 8 },
   panel: { backgroundColor: colors.panel, borderRadius: 12, padding: 10, borderWidth: 1, borderColor: colors.border, gap: 8 },
+  mode: { color: colors.accent, fontSize: 11, fontWeight: '700', textAlign: 'center' },
   row: { flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'space-between' },
   metric: { alignItems: 'center', flex: 1 },
   metricLabel: { color: colors.muted, fontSize: 10 },

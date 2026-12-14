@@ -3,17 +3,19 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import DeviceInfo from 'react-native-device-info';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { DESK_CLASSES } from './labels';
+import { DESK_CLASSES, YOLO_DESK_CLASSES } from './labels';
 import { classRgb } from './palette';
 import { colors } from './theme';
 
 /** Barang meja kerja yang dikenali; indeks di sini + 1 = indeks warna (`classRgb`). */
-const CLASSES = DESK_CLASSES.map((c) => c.name);
+const SSDLITE_NAMES = DESK_CLASSES.map((c) => c.name);
+const YOLO_NAMES = YOLO_DESK_CLASSES.map((c) => c.name);
 
 const STEPS = [
   'Tekan "Mulai Deteksi" dan izinkan akses kamera.',
-  'Tunggu model selesai diunduh (±14 MB, hanya sekali, butuh internet).',
-  'Arahkan kamera belakang ke meja kerja; barang yang dikenali ditandai kotak dengan namanya di kiri atas.',
+  'Tunggu model selesai diunduh (±4–11 MB tergantung model, hanya sekali, butuh internet).',
+  'Arahkan kamera belakang ke meja kerja; barang yang dikenali ditandai kotak (dan mask pada YOLO26n-seg).',
+  'Gunakan tombol "Model: …" untuk membandingkan SSDLite vs YOLO26n (deteksi) atau LR-ASPP vs YOLO26n-seg (segmentasi).',
   'Tekan "Rekam 60 dtk" bila ingin mengukur kecepatan model.',
 ];
 
@@ -41,12 +43,13 @@ export function HomeScreen({ onStart }: { onStart: () => void }) {
 
         <Card title="Tentang">
           <Text style={styles.body}>
-            Aplikasi ini mendeteksi barang di meja kerja lewat kamera secara langsung dan menandainya dengan kotak berlabel.
-            Modelnya SSDLite dengan backbone MobileNetV3-Large (Howard dkk., 2019,{' '}
-            <Text style={styles.italic}>Searching for MobileNetV3</Text>), dilatih ulang untuk 16 barang meja kerja dan dijalankan
-            sepenuhnya di HP dengan ExecuTorch (XNNPACK, CPU). Tidak ada gambar yang dikirim ke server. Di layar kamera, tombol
-            "⇄ Segmentasi" membuka mode kedua: segmentasi semantik LR-ASPP (§6.4 jurnal) yang menandai area tiap kelas
-            dengan kotak berlabel.
+            Aplikasi ini mendeteksi dan mensegmentasi barang di meja kerja lewat kamera secara langsung sepenuhnya di HP dengan
+            ExecuTorch (XNNPACK, CPU). Tidak ada gambar yang dikirim ke server.{'\n\n'}
+            <Text style={{ fontWeight: '700' }}>Mode Deteksi:</Text> SSDLite MobileNetV3-Large (Howard dkk., 2019,{' '}
+            <Text style={styles.italic}>Searching for MobileNetV3</Text>, 16 kelas) atau YOLO26n (384×384, 12 kelas COCO).{'\n'}
+            <Text style={{ fontWeight: '700' }}>Mode Segmentasi ("⇄ Segmentasi"):</Text> LR-ASPP (§6.4 jurnal, 21 kelas VOC)
+            atau YOLO26n-seg (384×384, mask instans per objek dengan Skia). Tekan tombol "Model: …" di layar kamera untuk
+            berganti model.
           </Text>
         </Card>
 
@@ -60,11 +63,24 @@ export function HomeScreen({ onStart }: { onStart: () => void }) {
         </Card>
 
         <Card title="Barang yang dikenali">
+          <Text style={styles.subTitle}>SSDLite MobileNetV3 (16 kelas)</Text>
           <View style={styles.chips}>
-            {CLASSES.map((c, i) => {
+            {SSDLITE_NAMES.map((c, i) => {
               const [r, g, b] = classRgb(i + 1);
               return (
-                <View key={c} style={styles.chip}>
+                <View key={`ssd-${c}`} style={styles.chip}>
+                  <View style={[styles.dot, { backgroundColor: `rgb(${r},${g},${b})` }]} />
+                  <Text style={styles.chipText}>{c}</Text>
+                </View>
+              );
+            })}
+          </View>
+          <Text style={[styles.subTitle, { marginTop: 4 }]}>YOLO26n &amp; YOLO26n-seg (12 kelas COCO)</Text>
+          <View style={styles.chips}>
+            {YOLO_NAMES.map((c, i) => {
+              const [r, g, b] = classRgb(i + 1);
+              return (
+                <View key={`yolo-${c}`} style={styles.chip}>
                   <View style={[styles.dot, { backgroundColor: `rgb(${r},${g},${b})` }]} />
                   <Text style={styles.chipText}>{c}</Text>
                 </View>
@@ -75,6 +91,14 @@ export function HomeScreen({ onStart }: { onStart: () => void }) {
             Barang lain diabaikan. Tumbler dikenali sebagai "Botol/Tumbler" karena model tidak punya kelas tumbler tersendiri.
           </Text>
         </Card>
+
+        <Card title="Lisensi">
+          <Text style={styles.body}>
+            Model dan weights YOLO26n / YOLO26n-seg dari Ultralytics berlisensi <Text style={{ fontWeight: '700' }}>AGPL-3.0</Text>
+            , sehingga distribusi aplikasi ini mengikuti lisensi AGPL-3.0. Anotasi COCO berlisensi CC BY 4.0. Asset model YOLO26
+            tersedia di github.com/donzikii69/yolo26_objt_detect (release v11).
+          </Text>
+        </Card>
       </ScrollView>
 
       <View style={[styles.footer, { paddingBottom: insets.bottom + 12 }]}>
@@ -82,7 +106,7 @@ export function HomeScreen({ onStart }: { onStart: () => void }) {
           <Text style={styles.btnText}>Mulai Deteksi</Text>
         </Pressable>
         <Text style={styles.version}>
-          v{DeviceInfo.getVersion()} · SSDLite320 MobileNetV3 Large · model v1
+          v{DeviceInfo.getVersion()} · SSDLite320 v1 · YOLO26n / YOLO26n-seg v11
         </Text>
       </View>
     </View>
@@ -99,6 +123,7 @@ const styles = StyleSheet.create({
   subtitle: { color: colors.muted, fontSize: 14 },
   card: { backgroundColor: '#121923', borderRadius: 14, borderWidth: 1, borderColor: colors.border, padding: 14, gap: 10 },
   cardTitle: { color: colors.text, fontSize: 16, fontWeight: '700' },
+  subTitle: { color: colors.muted, fontSize: 12, fontWeight: '600' },
   body: { color: colors.text, fontSize: 13, lineHeight: 20 },
   italic: { fontStyle: 'italic' },
   step: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
