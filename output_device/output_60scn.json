@@ -1,0 +1,47 @@
+{
+  "detection":
+  {
+    "startedAt": "2026-12-14T12:26:47.159Z",
+    "durationS": 60,
+    "model": "model-v1-ssdlite320-mobilenet-v3-large",
+    "inputSize": 320,
+    "device": "SM-A715F",
+    "osVersion": "33",
+    "buildType": "release",
+    "note": "",
+    "threads": "otomatis",
+    "frames": 1187,
+    "fpsMean": 20.46551724137931,
+    "resizeMeanMs": 3.3174099441627143,
+    "segmentMeanMs": 44.09331221889827,
+    "segmentP50Ms": 42.93588501214981,
+    "segmentP95Ms": 52.80383803248406,
+    "segmentMaxMs": 133.5978119969368,
+    "uiMeanMs": 1.1364425104911726,
+    "totalMeanMs": 48.54716467355215,
+    "totalP95Ms": 59.25393178462983
+  },
+  "segmentation": 
+  {
+  "startedAt": "2026-12-14T12:23:25.744Z",
+  "durationS": 60,
+  "model": "lraspp-mobilenet-v3-large-xnnpack-int8",
+  "inputSize": 256,
+  "device": "SM-A715F",
+  "osVersion": "33",
+  "buildType": "release",
+  "note": "",
+  "threads": "otomatis",
+  "frames": 239,
+  "fpsMean": 4.120689655172414,
+  "resizeMeanMs": 4.455205928830422,
+  "segmentMeanMs": 238.35517903875606,
+  "segmentP50Ms": 237.33135396242142,
+  "segmentP95Ms": 269.81022357344625,
+  "segmentMaxMs": 290.71755200624466,
+  "uiMeanMs": 21.352307575018337,
+  "totalMeanMs": 264.1626925426048,
+  "totalP95Ms": 304.69336500763893
+}
+
+}
