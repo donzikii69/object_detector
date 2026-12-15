@@ -1,33 +1,51 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Platform, Pressable, Share, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import DeviceInfo from 'react-native-device-info';
 import { useKeepAwake } from 'expo-keep-awake';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Camera, useCameraDevice, useCameraPermission, useFrameOutput, type Frame } from 'react-native-vision-camera';
+import { Camera, CommonResolutions, useCameraDevice, useCameraPermission, useFrameOutput, type Frame } from 'react-native-vision-camera';
 import { useResizer, type GPUFrame } from 'react-native-vision-camera-resizer';
 import { scheduleOnRN } from 'react-native-worklets';
 import { models, useObjectDetector } from 'react-native-executorch';
 import type { ImageBuffer } from 'react-native-executorch/cv';
 
 import { describeError, Diagnostics, type DiagKind, type LogLevel } from './diagnostics';
-import { modelSquareOnScreen, uprightSize } from './geometry';
+import { boxOnScreen, labelBox, modelSquareOnScreen, uprightSize } from './geometry';
 import { deskClassIndex, deskClassName } from './labels';
 import { classRgb } from './palette';
 import { SessionRecorder, type SessionSummary } from './session';
 import { FpsCounter, RollingWindow } from './stats';
+import { BoxTracker, type DeskBox } from './tracking';
 import { colors } from './theme';
 
-/** SSDLite + MobileNetV3-Large (Howard dkk., 2019), COCO, 320×320. */
-const MODEL = models.objectDetection.SSDLITE320_MOBILENET_V3_LARGE.XNNPACK_FP32;
-const MODEL_ID = 'ssdlite320-mobilenet-v3-large-xnnpack-fp32';
+/**
+ * SSDLite + MobileNetV3-Large (Howard dkk., 2019), 320×320, dilatih ulang untuk barang meja kerja (model v1).
+ * Model dan daftar label diunduh dari GitHub Release; model .pte di-cache oleh library setelah unduhan pertama.
+ */
+const MODEL_URL = 'https://github.com/donzikii69/seg-lite-models/releases/download/v1/model_v1.pte';
+const LABELS_URL = 'https://github.com/donzikii69/seg-lite-models/releases/download/v1/labels.json';
+/** Arsitektur & praproses sama dengan SSDLite bawaan library (xyxy, /255, ambang bawaan); hanya label yang diganti. */
+const BASE_OPTS = models.objectDetection.SSDLITE320_MOBILENET_V3_LARGE.XNNPACK_FP32.modelOpts;
+const MODEL_ID = 'model-v1-ssdlite320-mobilenet-v3-large';
 /** Resolusi masukan model; resizer langsung menghasilkan ukuran ini. */
 const INPUT_SIZE = 320;
-/** Ambang skor deteksi (bawaan model 0,5; sedikit diturunkan agar barang kecil seperti mouse tetap muncul). */
+/**
+ * Ambang skor deteksi (bawaan model 0,5). Diturunkan agar kelas yang skornya rendah pada model v1
+ * (Buku, Gunting, Pena, Kacamata) tetap muncul; konsekuensinya sedikit lebih banyak kotak palsu.
+ */
 const CONFIDENCE = 0.4;
 const MAX_BOXES = 10;
 const SESSION_SECONDS = 60;
 const LABEL_H = 20;
 const BUILD_TYPE = __DEV__ ? 'debug' : 'release';
+/**
+ * Resolusi bingkai untuk model. Rasionya harus sama dengan pratinjau (CameraX memakai 4:3 secara bawaan);
+ * bila berbeda (mis. bawaan VisionCamera 16:9), area yang dilihat model tidak sama dengan yang tampil di layar
+ * dan kotak meleset makin jauh dari tengah.
+ */
+const FRAME_RESOLUTION = CommonResolutions.VGA_4_3;
+/** Build debug: tampilkan garis persegi yang dilihat model, untuk mengecek posisi kotak. */
+const SHOW_MODEL_AREA = __DEV__;
 
 /** Log ke logcat (tag ReactNativeJS); saring di terminal dengan `npm run log:android`. */
 function log(level: LogLevel, msg: string) {
@@ -54,17 +72,34 @@ interface Result {
   sentAtMs: number;
 }
 
-/** Barang meja kerja yang ditampilkan. */
-interface DeskBox {
-  cls: number;
-  score: number;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+/** Unduh `labels.json` (`{ "labels": string[] }`) sekali saat layar dibuka. */
+function useRemoteLabels(url: string) {
+  const [labels, setLabels] = useState<string[] | null>(null);
+  const [error, setError] = useState<Error | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(url, { signal: controller.signal })
+      .then((res) => {
+        if (!res.ok) throw new Error(`label HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((json: unknown) => {
+        const list = (json as { labels?: unknown } | null)?.labels;
+        if (!Array.isArray(list) || list.length === 0 || !list.every((l) => typeof l === 'string')) {
+          throw new Error('format labels.json tidak valid (butuh { "labels": string[] })');
+        }
+        setLabels(list);
+      })
+      .catch((e) => {
+        if (controller.signal.aborted) return;
+        setError(e instanceof Error ? e : new Error(String(e)));
+      });
+    return () => controller.abort();
+  }, [url]);
+  return { labels, error };
+}
 
 function Metric({ label, value }: { label: string; value: string }) {
   return (
@@ -80,19 +115,25 @@ function textOn([r, g, b]: [number, number, number]) {
   return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? '#000' : '#fff';
 }
 
-function DetectionBox({ box, area }: { box: DeskBox; area: { x: number; y: number; w: number; h: number } }) {
+function DetectionBox({
+  box,
+  area,
+  view,
+}: {
+  box: DeskBox;
+  area: { x: number; y: number; w: number; h: number };
+  view: { width: number; height: number };
+}) {
+  // Koordinat layar dipotong ke batas layar (persegi model bisa lebih lebar dari layar).
+  const r = boxOnScreen(box, area, view.width, view.height);
+  if (!r) return null;
   const rgb = classRgb(box.cls);
   const color = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
-  const left = area.x + box.x * area.w;
-  const top = area.y + box.y * area.h;
-  // Label di atas sisi kiri atas kotak; bila tidak muat di atas layar, taruh di dalam kotak.
-  const labelOutside = top >= LABEL_H;
+  // Label di atas sisi kiri atas kotak; bila tidak muat, di dalam kotak. Lebarnya dibatasi tepi kanan layar.
+  const lb = labelBox(r, view.width, LABEL_H);
   return (
-    <View
-      pointerEvents="none"
-      style={[styles.box, { left, top, width: box.w * area.w, height: box.h * area.h, borderColor: color }]}
-    >
-      <View style={[styles.boxLabel, { backgroundColor: color, top: labelOutside ? -LABEL_H : 0 }]}>
+    <View pointerEvents="none" style={[styles.box, { left: r.x, top: r.y, width: r.w, height: r.h, borderColor: color }]}>
+      <View style={[styles.boxLabel, { backgroundColor: color, top: lb.top, maxWidth: lb.maxWidth }]}>
         <Text style={[styles.boxLabelText, { color: textOn(rgb) }]} numberOfLines={1}>
           {deskClassName(box.cls)}
         </Text>
@@ -124,7 +165,12 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
   const diag = useRef(new Diagnostics()).current;
   const [diagView, setDiagView] = useState(() => diag.snapshot(0));
 
-  const { isReady, error, downloadProgress, detectObjectsWorklet } = useObjectDetector(MODEL);
+  const { labels, error: labelsError } = useRemoteLabels(LABELS_URL);
+  // Selama label belum ada, model belum diunduh (preventLoad); config dikunci pada nilainya oleh library.
+  const modelConfig = useMemo(() => ({ modelPath: MODEL_URL, modelOpts: { ...BASE_OPTS, labels: labels ?? [] } }), [labels]);
+  const detector = useObjectDetector(modelConfig, { preventLoad: labels === null });
+  const { isReady, downloadProgress, detectObjectsWorklet } = detector;
+  const error = labelsError ?? detector.error;
   const { resizer } = useResizer({
     width: INPUT_SIZE,
     height: INPUT_SIZE,
@@ -135,7 +181,7 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
   });
 
   // Fase model untuk HUD dan log. downloadProgress dari library berskala 0–100.
-  const modelPhase = error ? 'gagal' : isReady ? 'siap' : downloadProgress < 100 ? 'unduh' : 'memuat';
+  const modelPhase = error ? 'gagal' : isReady ? 'siap' : labels === null ? 'label' : downloadProgress < 100 ? 'unduh' : 'memuat';
   const modelLabel = modelPhase === 'unduh' ? `unduh ${Math.round(downloadProgress)}%` : modelPhase;
 
   // --- statistik HUD (di thread JS) ---
@@ -145,6 +191,15 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
   const recorder = useRef<SessionRecorder | null>(null);
   const startedIso = useRef('');
   const lastPerfLog = useRef(0);
+  const tracker = useRef(new BoxTracker()).current;
+  // Penghalusan bisa dimatikan dari layar untuk membandingkan; dibaca lewat ref agar `onResult` tidak dibuat ulang.
+  const [smooth, setSmooth] = useState(true);
+  const smoothRef = useRef(smooth);
+  const toggleSmooth = () => {
+    smoothRef.current = !smoothRef.current;
+    tracker.reset();
+    setSmooth(smoothRef.current);
+  };
 
   const track = useCallback(
     (kind: DiagKind, msg?: string) => {
@@ -157,7 +212,7 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
   const onResult = useCallback(
     (r: Result) => {
       const t0 = performance.now();
-      // Hanya barang meja kerja; kelas COCO lain dibuang.
+      // Hanya barang meja kerja yang dikenal `labels.ts`; label lain dibuang.
       const boxes: DeskBox[] = [];
       for (const d of r.dets) {
         const cls = deskClassIndex(d.label);
@@ -166,10 +221,10 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
         const y = clamp01(d.y);
         boxes.push({ cls, score: d.score, x, y, w: clamp01(d.x + d.w) - x, h: clamp01(d.y + d.h) - y });
       }
-      boxes.sort((a, b) => b.score - a.score);
-      boxes.length = Math.min(boxes.length, MAX_BOXES);
+      // Haluskan antar-frame: kotak tidak loncat-loncat dan deteksi satu-frame tidak berkedip.
+      const shown = (smoothRef.current ? tracker.update(boxes, t0) : boxes.sort((a, b) => b.score - a.score)).slice(0, MAX_BOXES);
       track('result');
-      setDetections({ boxes, frameW: r.frameW, frameH: r.frameH });
+      setDetections({ boxes: shown, frameW: r.frameW, frameH: r.frameH });
 
       const now = performance.now();
       const uiMs = Math.max(0, Date.now() - r.sentAtMs) + (now - t0);
@@ -179,10 +234,11 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
       // Nama field `segmentMs` dipertahankan agar format JSON sesi tetap sama; isinya waktu model deteksi.
       recorder.current?.add({ resizeMs: r.resizeMs, segmentMs: r.modelMs, uiMs }, now);
     },
-    [fps, modelWin, totalWin, track],
+    [fps, modelWin, totalWin, track, tracker],
   );
 
   const frameOutput = useFrameOutput({
+    targetResolution: FRAME_RESOLUTION,
     pixelFormat: 'yuv',
     dropFramesWhileBusy: true,
     onFrame(frame: Frame) {
@@ -262,6 +318,14 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
     else log('log', `model: ${modelPhase}`);
   }, [modelPhase, error]);
   useEffect(() => log('log', `resizer ${INPUT_SIZE}px: ${resizer ? 'siap' : 'belum'}`), [resizer]);
+  const frameW = detections?.frameW ?? 0;
+  const frameH = detections?.frameH ?? 0;
+  useEffect(() => {
+    if (!frameW || !frameH) return;
+    // Pratinjau 4:3 → bingkai tegak 3:4. Rasio lain berarti kotak tidak akan pas dengan objek di layar.
+    const ok = Math.abs(frameW / frameH - 3 / 4) < 0.01;
+    log(ok ? 'log' : 'warn', `bingkai ${frameW}×${frameH}${ok ? '' : ' — rasio bukan 3:4, kotak bisa meleset dari pratinjau'}`);
+  }, [frameW, frameH]);
 
   // Tombol Back Android kembali ke beranda (kamera ikut dimatikan saat layar ini dilepas).
   useEffect(() => {
@@ -355,10 +419,13 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
         resizeMode="cover"
       />
 
+      {SHOW_MODEL_AREA && rect && (
+        <View pointerEvents="none" style={[styles.modelArea, { left: rect.x, top: rect.y, width: rect.w, height: rect.h }]} />
+      )}
       {detections && rect && (
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
           {detections.boxes.map((b, i) => (
-            <DetectionBox key={`${b.cls}-${i}`} box={b} area={rect} />
+            <DetectionBox key={`${b.cls}-${i}`} box={b} area={rect} view={view} />
           ))}
         </View>
       )}
@@ -366,11 +433,16 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
       <View style={[styles.top, { top: insets.top + 8 }]} pointerEvents="box-none">
         <View style={styles.topBar} pointerEvents="box-none">
           <BackButton onPress={onBack} />
-          {onSwitchMode && (
-            <Pressable style={styles.back} onPress={onSwitchMode} hitSlop={8}>
-              <Text style={styles.chipText}>⇄ Segmentasi</Text>
+          <View style={styles.topActions} pointerEvents="box-none">
+            <Pressable style={styles.back} onPress={toggleSmooth} hitSlop={8}>
+              <Text style={styles.chipText}>Halus: {smooth ? 'on' : 'off'}</Text>
             </Pressable>
-          )}
+            {onSwitchMode && (
+              <Pressable style={styles.back} onPress={onSwitchMode} hitSlop={8}>
+                <Text style={styles.chipText}>⇄ Segmentasi</Text>
+              </Pressable>
+            )}
+          </View>
         </View>
         <View style={styles.panel} pointerEvents="none">
           <View style={styles.row}>
@@ -386,6 +458,7 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
           )}
           <Text style={styles.diag} numberOfLines={1}>
             Kamera {diagView.camFps}/dtk · Hasil {diagView.results} · Lewati {diagView.skips} · Galat {diagView.errors} · Model {modelLabel}
+            {frameW > 0 ? ` · Bingkai ${frameW}×${frameH}` : ''}
           </Text>
           {diagView.lastError !== '' && (
             <Text style={styles.diagErr} numberOfLines={3}>
@@ -404,14 +477,18 @@ export function LiveScreen({ onBack, onSwitchMode }: { onBack: () => void; onSwi
         <View style={styles.center} pointerEvents="none">
           <ActivityIndicator color={colors.accent} />
           <Text style={styles.msg}>
-            {downloadProgress < 100 ? `Mengunduh model… ${Math.round(downloadProgress)}%` : 'Memuat model…'}
+            {labels === null
+              ? 'Mengunduh label…'
+              : downloadProgress < 100
+                ? `Mengunduh model… ${Math.round(downloadProgress)}%`
+                : 'Memuat model…'}
           </Text>
         </View>
       )}
       {error && (
         <View style={styles.center}>
           <Text style={[styles.msg, { color: colors.bad }]}>Gagal memuat model: {describeError(error)}</Text>
-          <Text style={styles.sub}>Unduhan pertama butuh internet (±14 MB).</Text>
+          <Text style={styles.sub}>Butuh internet untuk label; unduhan model pertama ±10 MB.</Text>
           <BackButton onPress={onBack} />
         </View>
       )}
@@ -449,6 +526,7 @@ const styles = StyleSheet.create({
   sub: { color: colors.muted, textAlign: 'center', fontSize: 12 },
   top: { position: 'absolute', left: 10, right: 10, gap: 8 },
   topBar: { flexDirection: 'row', justifyContent: 'space-between' },
+  topActions: { flexDirection: 'row', gap: 8 },
   back: { backgroundColor: colors.panel, borderRadius: 10, borderWidth: 1, borderColor: colors.border, paddingVertical: 8, paddingHorizontal: 12 },
   bottom: { position: 'absolute', left: 10, right: 10, bottom: 0, gap: 8 },
   panel: { backgroundColor: colors.panel, borderRadius: 12, padding: 10, borderWidth: 1, borderColor: colors.border, gap: 8 },
@@ -458,7 +536,8 @@ const styles = StyleSheet.create({
   metricValue: { color: colors.text, fontSize: 15, fontWeight: '700', fontVariant: ['tabular-nums'] },
   legend: { color: colors.text, fontSize: 11, textAlign: 'center' },
   box: { position: 'absolute', borderWidth: 2, borderRadius: 4 },
-  boxLabel: { position: 'absolute', left: -2, height: LABEL_H, paddingHorizontal: 6, justifyContent: 'center', borderRadius: 4, maxWidth: 200 },
+  modelArea: { position: 'absolute', borderWidth: 1, borderStyle: 'dashed', borderColor: 'rgba(255,255,255,0.5)' },
+  boxLabel: { position: 'absolute', left: 0, height: LABEL_H, paddingHorizontal: 6, justifyContent: 'center', borderRadius: 4, maxWidth: 200 },
   boxLabelText: { fontSize: 12, fontWeight: '700' },
   diag: { color: colors.muted, fontSize: 10, textAlign: 'center', fontVariant: ['tabular-nums'] },
   diagErr: { color: colors.bad, fontSize: 11 },

@@ -13,11 +13,12 @@ test('classRgb: warna valid dan berbeda untuk tiap kelas meja kerja', () => {
   assert.equal(seen.size, DESK_CLASSES.length);
 });
 
-test('labels: label COCO dipetakan ke nama Indonesia, kelas lain dibuang', () => {
-  const i = deskClassIndex('mouse');
+test('labels: label model v1 dipetakan ke nama Indonesia, label lain dibuang', () => {
+  const i = deskClassIndex('Computer mouse');
   assert.ok(i !== undefined);
   assert.equal(deskClassName(i), 'Mouse');
-  assert.equal(deskClassName(deskClassIndex('bottle')!), 'Botol/Tumbler');
-  assert.equal(deskClassIndex('person'), undefined);
-  assert.equal(deskClassIndex('car'), undefined);
+  assert.equal(deskClassName(deskClassIndex('Bottle')!), 'Botol/Tumbler');
+  assert.equal(deskClassName(deskClassIndex('Glasses')!), 'Kacamata');
+  assert.equal(deskClassIndex('background'), undefined);
+  assert.equal(deskClassIndex('mouse'), undefined);
 });

@@ -4,11 +4,16 @@
     "slug": "seg-lite",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/icon.png",
     "android": {
       "package": "com.example.seglite",
       "permissions": [
         "android.permission.CAMERA"
-      ]
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0A1A35"
+      }
     },
     "plugins": [
       [

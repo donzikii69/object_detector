@@ -1,0 +1,598 @@
+{
+  "kind": "profile",
+  "label": "deteksi-awal",
+  "package": "com.example.seglite",
+  "device": {
+    "model": "SM-A715F",
+    "android": "13",
+    "soc": "SM7150",
+    "cores": 8,
+    "coresOnline": 8,
+    "serial": "RR8R105X4GE"
+  },
+  "startMs": 1796504071160,
+  "endMs": 1796504130944,
+  "clockOffsetMs": -1062,
+  "clkTck": 100,
+  "models": [
+    {
+      "name": "1063281359_lraspp_mobilenet_v3_large_xnnpack_int8.pte",
+      "bytes": 3529044
+    },
+    {
+      "name": "1425111673_ssdlite320_mobilenet_v3_large_xnnpack_fp32.pte",
+      "bytes": 13896712
+    }
+  ],
+  "summary": {
+    "durationS": 59.784,
+    "cpuCoresMean": 2.1417191950903836,
+    "cpuCoresMax": 2.34,
+    "rssMbMean": 350.83997395833336,
+    "rssMbMax": 359.34765625,
+    "pssMbMean": 315.2291666666667,
+    "pssMbMax": 322.578125,
+    "nativeHeapMbMax": 120.8564453125,
+    "powerWMean": null,
+    "powerValid": false,
+    "charging": true,
+    "levelStart": 45,
+    "levelEnd": 45,
+    "battTempStartC": 35.9,
+    "battTempEndC": 36.2,
+    "cpuTempStartC": 51,
+    "cpuTempEndC": 55,
+    "skinTempStartC": 40.1,
+    "skinTempEndC": 42.8,
+    "thermalStatusMax": 3,
+    "perfCount": 12,
+    "fpsFirstMin": 12.666666666666666,
+    "fpsLastMin": 12.666666666666666,
+    "modelMsFirstMin": 75.69166666666666,
+    "modelMsLastMin": 75.69166666666666
+  },
+  "samples": [
+    {
+      "t": 1796504071160,
+      "rssKb": 356128,
+      "powerW": 0.7873960000000001,
+      "level": 45,
+      "battTempC": 35.9,
+      "charging": true,
+      "thermalStatus": 2,
+      "cpuTempC": 51,
+      "skinTempC": 40.1,
+      "pssKb": 319860,
+      "nativeHeapKb": 118593
+    },
+    {
+      "t": 1796504072889,
+      "cpuCores": 2.09947946790052,
+      "rssKb": 352108,
+      "powerW": 0.7873960000000001
+    },
+    {
+      "t": 1796504073889,
+      "cpuCores": 2,
+      "rssKb": 354712,
+      "powerW": 0.7873960000000001
+    },
+    {
+      "t": 1796504074890,
+      "cpuCores": 1.9580419580419581,
+      "rssKb": 357300,
+      "powerW": 0.643995
+    },
+    {
+      "t": 1796504075892,
+      "cpuCores": 2.0658682634730536,
+      "rssKb": 360116,
+      "powerW": 0.643995
+    },
+    {
+      "t": 1796504076893,
+      "cpuCores": 2.047952047952048,
+      "rssKb": 353332,
+      "powerW": 0.643995,
+      "level": 45,
+      "battTempC": 35.9,
+      "charging": true,
+      "thermalStatus": 2,
+      "cpuTempC": 52.3,
+      "skinTempC": 40.9
+    },
+    {
+      "t": 1796504077895,
+      "cpuCores": 2.045908183632734,
+      "rssKb": 354184,
+      "powerW": 0.643995
+    },
+    {
+      "t": 1796504078896,
+      "cpuCores": 2.007992007992008,
+      "rssKb": 356016,
+      "powerW": 0.643995
+    },
+    {
+      "t": 1796504079898,
+      "cpuCores": 2.155688622754491,
+      "rssKb": 358956,
+      "powerW": 0.643995
+    },
+    {
+      "t": 1796504080899,
+      "cpuCores": 2.337662337662338,
+      "rssKb": 356484,
+      "powerW": 0.643995
+    },
+    {
+      "t": 1796504081900,
+      "cpuCores": 1.9680319680319682,
+      "rssKb": 353632,
+      "powerW": 0.643995,
+      "level": 45,
+      "battTempC": 35.9,
+      "charging": true,
+      "thermalStatus": 2,
+      "cpuTempC": 52.3,
+      "skinTempC": 40.9,
+      "pssKb": 318112,
+      "nativeHeapKb": 117077
+    },
+    {
+      "t": 1796504082900,
+      "cpuCores": 1.98,
+      "rssKb": 353096,
+      "powerW": 0.643995
+    },
+    {
+      "t": 1796504083901,
+      "cpuCores": 2.077922077922078,
+      "rssKb": 355640,
+      "powerW": 0.643995
+    },
+    {
+      "t": 1796504084902,
+      "cpuCores": 2.087912087912088,
+      "rssKb": 356120,
+      "powerW": 1.267812
+    },
+    {
+      "t": 1796504085902,
+      "cpuCores": 2.01,
+      "rssKb": 358728,
+      "powerW": 1.267812
+    },
+    {
+      "t": 1796504086903,
+      "cpuCores": 2.117882117882118,
+      "rssKb": 358672,
+      "powerW": 1.267812,
+      "level": 45,
+      "battTempC": 36,
+      "charging": true,
+      "thermalStatus": 2,
+      "cpuTempC": 52.8,
+      "skinTempC": 41.4
+    },
+    {
+      "t": 1796504087904,
+      "cpuCores": 2.147852147852148,
+      "rssKb": 353528,
+      "powerW": 1.267812
+    },
+    {
+      "t": 1796504088906,
+      "cpuCores": 2.1457085828343314,
+      "rssKb": 357040,
+      "powerW": 1.267812
+    },
+    {
+      "t": 1796504089906,
+      "cpuCores": 2.27,
+      "rssKb": 360192,
+      "powerW": 1.267812
+    },
+    {
+      "t": 1796504090907,
+      "cpuCores": 2.227772227772228,
+      "rssKb": 356752,
+      "powerW": 1.267812
+    },
+    {
+      "t": 1796504091908,
+      "cpuCores": 2.087912087912088,
+      "rssKb": 355004,
+      "powerW": 1.267812,
+      "level": 45,
+      "battTempC": 36,
+      "charging": true,
+      "thermalStatus": 2,
+      "cpuTempC": 52.8,
+      "skinTempC": 41.4,
+      "pssKb": 319520,
+      "nativeHeapKb": 117109
+    },
+    {
+      "t": 1796504092909,
+      "cpuCores": 2.147852147852148,
+      "rssKb": 353904,
+      "powerW": 1.267812
+    },
+    {
+      "t": 1796504093911,
+      "cpuCores": 2.155688622754491,
+      "rssKb": 355732,
+      "powerW": 1.267812
+    },
+    {
+      "t": 1796504094912,
+      "cpuCores": 2.087912087912088,
+      "rssKb": 360112,
+      "powerW": 1.267812
+    },
+    {
+      "t": 1796504095914,
+      "cpuCores": 2.285429141716567,
+      "rssKb": 364212,
+      "powerW": 0.43735999999999997
+    },
+    {
+      "t": 1796504096913,
+      "cpuCores": 2.1621621621621623,
+      "rssKb": 356472,
+      "powerW": 0.43735999999999997,
+      "level": 45,
+      "battTempC": 36,
+      "charging": true,
+      "thermalStatus": 2,
+      "cpuTempC": 53.5,
+      "skinTempC": 41.8
+    },
+    {
+      "t": 1796504097914,
+      "cpuCores": 2.127872127872128,
+      "rssKb": 357764,
+      "powerW": 0.43735999999999997
+    },
+    {
+      "t": 1796504098916,
+      "cpuCores": 2.1656686626746504,
+      "rssKb": 361068,
+      "powerW": 0.43735999999999997
+    },
+    {
+      "t": 1796504099918,
+      "cpuCores": 2.245508982035928,
+      "rssKb": 358452,
+      "powerW": 0.43735999999999997
+    },
+    {
+      "t": 1796504100917,
+      "cpuCores": 2.0820820820820822,
+      "rssKb": 356608,
+      "powerW": 0.43735999999999997
+    },
+    {
+      "t": 1796504101919,
+      "cpuCores": 2.1756487025948106,
+      "rssKb": 358684,
+      "powerW": 0.43735999999999997,
+      "level": 45,
+      "battTempC": 36,
+      "charging": true,
+      "thermalStatus": 2,
+      "cpuTempC": 53.5,
+      "skinTempC": 41.8,
+      "pssKb": 323896,
+      "nativeHeapKb": 120381
+    },
+    {
+      "t": 1796504102919,
+      "cpuCores": 2.34,
+      "rssKb": 358216,
+      "powerW": 0.43735999999999997
+    },
+    {
+      "t": 1796504103920,
+      "cpuCores": 2.1378621378621383,
+      "rssKb": 357108,
+      "powerW": 0.43735999999999997
+    },
+    {
+      "t": 1796504104920,
+      "cpuCores": 2.18,
+      "rssKb": 361716,
+      "powerW": 0.43735999999999997
+    },
+    {
+      "t": 1796504105921,
+      "cpuCores": 2.017982017982018,
+      "rssKb": 364824,
+      "powerW": 0.514932
+    },
+    {
+      "t": 1796504106921,
+      "cpuCores": 2.24,
+      "rssKb": 358752,
+      "powerW": 0.514932,
+      "level": 45,
+      "battTempC": 36.1,
+      "charging": true,
+      "thermalStatus": 3,
+      "cpuTempC": 54.3,
+      "skinTempC": 42.3
+    },
+    {
+      "t": 1796504107922,
+      "cpuCores": 2.1378621378621383,
+      "rssKb": 358924,
+      "powerW": 0.514932
+    },
+    {
+      "t": 1796504108923,
+      "cpuCores": 2.107892107892108,
+      "rssKb": 361528,
+      "powerW": 0.514932
+    },
+    {
+      "t": 1796504109923,
+      "cpuCores": 2.27,
+      "rssKb": 361936,
+      "powerW": 0.514932
+    },
+    {
+      "t": 1796504110924,
+      "cpuCores": 2.0379620379620382,
+      "rssKb": 359184,
+      "powerW": 0.514932
+    },
+    {
+      "t": 1796504111925,
+      "cpuCores": 2.277722277722278,
+      "rssKb": 360132,
+      "powerW": 0.514932,
+      "level": 45,
+      "battTempC": 36.1,
+      "charging": true,
+      "thermalStatus": 3,
+      "cpuTempC": 54.3,
+      "skinTempC": 42.3,
+      "pssKb": 325060,
+      "nativeHeapKb": 120185
+    },
+    {
+      "t": 1796504112926,
+      "cpuCores": 2.1378621378621383,
+      "rssKb": 359024,
+      "powerW": 0.514932
+    },
+    {
+      "t": 1796504113928,
+      "cpuCores": 2.2554890219560875,
+      "rssKb": 358860,
+      "powerW": 0.514932
+    },
+    {
+      "t": 1796504114928,
+      "cpuCores": 2.09,
+      "rssKb": 363412,
+      "powerW": 0.514932
+    },
+    {
+      "t": 1796504115930,
+      "cpuCores": 2.275449101796407,
+      "rssKb": 362648,
+      "powerW": 0.502842
+    },
+    {
+      "t": 1796504116931,
+      "cpuCores": 2.0979020979020984,
+      "rssKb": 359840,
+      "powerW": 0.502842,
+      "level": 45,
+      "battTempC": 36.1,
+      "charging": true,
+      "thermalStatus": 3,
+      "cpuTempC": 54.7,
+      "skinTempC": 42.6
+    },
+    {
+      "t": 1796504117932,
+      "cpuCores": 2.287712287712288,
+      "rssKb": 363964,
+      "powerW": 0.502842
+    },
+    {
+      "t": 1796504118933,
+      "cpuCores": 2.127872127872128,
+      "rssKb": 367972,
+      "powerW": 0.502842
+    },
+    {
+      "t": 1796504119934,
+      "cpuCores": 2.167832167832168,
+      "rssKb": 362132,
+      "powerW": 0.502842
+    },
+    {
+      "t": 1796504120934,
+      "cpuCores": 2.18,
+      "rssKb": 360032,
+      "powerW": 0.502842
+    },
+    {
+      "t": 1796504121935,
+      "cpuCores": 2.0579420579420584,
+      "rssKb": 365060,
+      "powerW": 0.502842,
+      "level": 45,
+      "battTempC": 36.1,
+      "charging": true,
+      "thermalStatus": 3,
+      "cpuTempC": 54.7,
+      "skinTempC": 42.6,
+      "pssKb": 330320,
+      "nativeHeapKb": 123757
+    },
+    {
+      "t": 1796504122936,
+      "cpuCores": 2.147852147852148,
+      "rssKb": 361428,
+      "powerW": 0.502842
+    },
+    {
+      "t": 1796504123937,
+      "cpuCores": 2.117882117882118,
+      "rssKb": 361192,
+      "powerW": 0.502842
+    },
+    {
+      "t": 1796504124938,
+      "cpuCores": 2.117882117882118,
+      "rssKb": 363248,
+      "powerW": 0.502842
+    },
+    {
+      "t": 1796504125939,
+      "cpuCores": 2.157842157842158,
+      "rssKb": 366644,
+      "powerW": 0.502197
+    },
+    {
+      "t": 1796504126939,
+      "cpuCores": 2.21,
+      "rssKb": 362472,
+      "powerW": 0.07786,
+      "level": 45,
+      "battTempC": 36.2,
+      "charging": true,
+      "thermalStatus": 3,
+      "cpuTempC": 55,
+      "skinTempC": 42.8
+    },
+    {
+      "t": 1796504127941,
+      "cpuCores": 2.155688622754491,
+      "rssKb": 360832,
+      "powerW": 0.07786
+    },
+    {
+      "t": 1796504128941,
+      "cpuCores": 2.21,
+      "rssKb": 363748,
+      "powerW": 0.07786
+    },
+    {
+      "t": 1796504129943,
+      "cpuCores": 2.125748502994012,
+      "rssKb": 367808,
+      "powerW": 0.07786
+    },
+    {
+      "t": 1796504130944,
+      "cpuCores": 2.217782217782218,
+      "rssKb": 362224,
+      "powerW": 0.07786
+    }
+  ],
+  "perf": [
+    {
+      "t": 1796504074752,
+      "mode": "deteksi",
+      "fps": 13,
+      "modelMs": 74.3,
+      "p95Ms": 81.6,
+      "totalMs": 77.9
+    },
+    {
+      "t": 1796504079815,
+      "mode": "deteksi",
+      "fps": 14,
+      "modelMs": 71.8,
+      "p95Ms": 76.1,
+      "totalMs": 75.8
+    },
+    {
+      "t": 1796504084876,
+      "mode": "deteksi",
+      "fps": 12,
+      "modelMs": 72.9,
+      "p95Ms": 79.2,
+      "totalMs": 77.8
+    },
+    {
+      "t": 1796504089940,
+      "mode": "deteksi",
+      "fps": 13,
+      "modelMs": 73.9,
+      "p95Ms": 80.3,
+      "totalMs": 78
+    },
+    {
+      "t": 1796504095001,
+      "mode": "deteksi",
+      "fps": 12,
+      "modelMs": 76.7,
+      "p95Ms": 81.9,
+      "totalMs": 80.5
+    },
+    {
+      "t": 1796504100064,
+      "mode": "deteksi",
+      "fps": 13,
+      "modelMs": 78,
+      "p95Ms": 81.9,
+      "totalMs": 81.8
+    },
+    {
+      "t": 1796504105127,
+      "mode": "deteksi",
+      "fps": 13,
+      "modelMs": 77.3,
+      "p95Ms": 85.6,
+      "totalMs": 80.9
+    },
+    {
+      "t": 1796504110187,
+      "mode": "deteksi",
+      "fps": 13,
+      "modelMs": 75.8,
+      "p95Ms": 82.8,
+      "totalMs": 79.3
+    },
+    {
+      "t": 1796504115264,
+      "mode": "deteksi",
+      "fps": 12,
+      "modelMs": 77.3,
+      "p95Ms": 83.9,
+      "totalMs": 80.9
+    },
+    {
+      "t": 1796504120326,
+      "mode": "deteksi",
+      "fps": 12,
+      "modelMs": 77.9,
+      "p95Ms": 83.8,
+      "totalMs": 81.5
+    },
+    {
+      "t": 1796504125392,
+      "mode": "deteksi",
+      "fps": 13,
+      "modelMs": 76.2,
+      "p95Ms": 80.5,
+      "totalMs": 81.2
+    },
+    {
+      "t": 1796504130446,
+      "mode": "deteksi",
+      "fps": 12,
+      "modelMs": 76.2,
+      "p95Ms": 83.4,
+      "totalMs": 80
+    }
+  ],
+  "sessions": []
+}
