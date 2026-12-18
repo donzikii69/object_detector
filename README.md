@@ -2,6 +2,8 @@
 
 Implementation of **Howard et al. (2019), *Searching for MobileNetV3*** (ICCV 2019, pp. 1314–1324): an **SSDLite** object detector with a MobileNetV3-Large backbone, fine-tuned for 16 desk items (model v1), running on Android via [`react-native-executorch`](https://github.com/software-mansion/react-native-executorch) (MIT). Test device: Samsung Galaxy A71.
 
+> 🇮🇩 Indonesian version: [README_old.id.md](README_old.id.md)
+
 ## 📱 Download & Try the App
 
 Scan the QR code with your Android phone to download the APK, then install it:
@@ -20,22 +22,15 @@ Scan the QR code with your Android phone to download the APK, then install it:
 
 📄 **Journal source:** Howard et al., *Searching for MobileNetV3*, ICCV 2019 — [PDF (CVF Open Access)](https://openaccess.thecvf.com/content_ICCV_2019/papers/Howard_Searching_for_MobileNetV3_ICCV_2019_paper.pdf).
 
-📚 **Journal documentation (torchvision MobileNetV3):** [docs.pytorch.org/vision/0.27/models/mobilenetv3.html](https://docs.pytorch.org/vision/0.27/models/mobilenetv3.html).
+📚 **Journal documentation (torchvision MobileNetV3):** [docs pytorch](https://docs.pytorch.org/vision/0.27/models/mobilenetv3.html).
 
 No AGPL, commercial licenses, or paid services. The only network access: the detection model [`model_v1.pte`](https://github.com/donzikii69/seg-lite-models/releases/download/v1/model_v1.pte) (~10 MB) is downloaded once from a GitHub Release and then stored on the device, and [`labels.json`](https://github.com/donzikii69/seg-lite-models/releases/download/v1/labels.json) is fetched every time detection mode is opened. The LR-ASPP segmentation model is still downloaded from Hugging Face.
 
 > ✅ **Status:** the SSDLite v1 detection version has been tested on the Samsung A71 (release build): ~20.5 FPS with a 44.1 ms average model latency. The LR-ASPP segmentation mode runs at ~4.1 FPS. See section 7 of [README.md](README.md) and [`output_device/output_60scn.json`](output_device/output_60scn.json).
 
-## Fine-tuning Notebook
-
-📓 **Notebook:** [`notebook`](output_device/finetune_ssdlite_seg_lite.ipynb) — fine-tunes SSDLite320 + MobileNetV3-Large (§6.3 of the paper) from COCO pretrained weights, computes mAP@[.5:.95] and mAP@.5, then exports `model.pte` + `labels.json` for the app (ExecuTorch 1.4.1).
-
-🖨️ **PDF version (with Colab output):** [`pdf_notebook`](output_device/finetune_ssdlite_seg_lite.ipynb%20-%20Colab.pdf).
-
-
 ## Why this is simpler than the previous version
 
-Preprocessing, inference, and NMS run in the C++ library (a single `detectObjectsWorklet` call). Model v1 recognizes 16 desk items (`labels.json`, mapped to Indonesian names in `src/labels.ts`): book, laptop, mouse, keyboard, monitor, mobile phone, bottle/tumbler, mug, coffee cup, scissors, remote control, lamp, headphones, pen, calculator, glasses. The `semanticSegmentation` feature in `package.json` is still used because it already includes the XNNPACK + OpenCV backend that SSDLite needs; the `objectDetection` feature would also download Vulkan, which is not needed. There is no model conversion, no patched graph, and no Skia inside the worklet. Dependency versions follow Expo SDK 57 (React Native 0.86.3, Skia 2.6.2, Reanimated 4.5.1, worklets 0.10.1). `react-native-reanimated` is required even though it is not used directly: Skia 2.6.2 calls Reanimated as soon as it is imported (`useVideoLoading`), and without that package the release app closes immediately on launch. `react-native-worklets` is intentionally pinned to 0.10.1: that version falls within the range of both Expo SDK 57 (`^0.10.0`) and `react-native-executorch` (`>=0.10.0 <0.14.0`); version 0.13.0, used previously, is outside Expo's range and made `npm ci` with npm 10 (used by EAS) fail. The app has a home screen and two camera modes (detection and segmentation). The camera and the model only start after the **Mulai Deteksi** button is pressed.
+Preprocessing, inference, and NMS run in the C++ library (a single `detectObjectsWorklet` call). Model v1 recognizes 16 desk items (`labels.json`, mapped to Indonesian names in `src/labels.ts`): book, laptop, mouse, keyboard, monitor, mobile phone, bottle/tumbler, mug, coffee cup, scissors, remote control, lamp, headphones, pen, calculator, and glasses. The `semanticSegmentation` feature in `package.json` is still used because it already includes the XNNPACK + OpenCV backend that SSDLite needs; the `objectDetection` feature would also download Vulkan, which is not needed. There is no model conversion, no patched graph, and no Skia inside the worklet. Dependency versions follow Expo SDK 57 (React Native 0.86.3, Skia 2.6.2, Reanimated 4.5.1, worklets 0.10.1). `react-native-reanimated` is required even though it is not used directly: Skia 2.6.2 calls Reanimated as soon as it is imported (`useVideoLoading`), and without that package the release app closes immediately on launch. `react-native-worklets` is intentionally pinned to 0.10.1: that version falls within the range of both Expo SDK 57 (`^0.10.0`) and `react-native-executorch` (`>=0.10.0 <0.14.0`); version 0.13.0, used previously, is outside Expo's range and made `npm ci` with npm 10 (used by EAS) fail. The app has a home screen and two camera modes (detection and segmentation). The camera and the model only start after the **Mulai Deteksi** (*Start Detection*) button is pressed.
 
 ## Pipeline
 
