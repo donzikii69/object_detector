@@ -2,8 +2,6 @@
 
 Implementation of **Howard et al. (2019), *Searching for MobileNetV3*** (ICCV 2019, pp. 1314–1324): an **SSDLite** object detector with a MobileNetV3-Large backbone, fine-tuned for 16 desk items (model v1), running on Android via [`react-native-executorch`](https://github.com/software-mansion/react-native-executorch) (MIT). Test device: Samsung Galaxy A71.
 
-> 🇮🇩 Indonesian version: [README_old.id.md](README_old.id.md)
-
 ## 📱 Download & Try the App
 
 Scan the QR code with your Android phone to download the APK, then install it:
